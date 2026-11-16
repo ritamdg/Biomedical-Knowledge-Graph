@@ -53,7 +53,7 @@ export default function GraphViewer({
     Side_Effect: theme === 'dark' ? '#fbbf24' : '#d97706'  // Amber / adverse
   }), [theme]);
 
-  // Pre-calculate positions grouped by biological communities so it never collapses into a hairball
+  // Pre-calculate positions grouped by biological communities
   const communityCenters = useMemo(() => {
     const centers: Record<string, { x: number; y: number }> = {};
     const count = BIOLOGICAL_COMMUNITIES.length;
@@ -72,6 +72,10 @@ export default function GraphViewer({
   // Filter nodes & edges
   const filteredData = useMemo(() => {
     const visibleNodes = data.nodes.filter(n => {
+      // If a specific node is explicitly selected, always ensure it is visible regardless of degree filter
+      if (selectedNode && selectedNode.id.toLowerCase() === n.id.toLowerCase()) {
+        return true;
+      }
       if (n.degree < minDegree) return false;
       const comm = getNodeCommunity(n.id, n.type);
       if (selectedCommunities[comm.id] === false) return false;
@@ -87,7 +91,7 @@ export default function GraphViewer({
     });
 
     return { visibleNodes, visibleEdges };
-  }, [data, minDegree, selectedCommunities, activeCommunityFilter]);
+  }, [data, minDegree, selectedCommunities, activeCommunityFilter, selectedNode]);
 
   // Initialize Vis Network
   useEffect(() => {
@@ -132,13 +136,13 @@ export default function GraphViewer({
             shape: n.type === 'Drug' ? 'diamond' : n.type === 'Disease' ? 'hexagon' : n.type === 'Side_Effect' ? 'triangle' : 'dot',
             size: n.type === 'Drug' ? 18 : n.type === 'Disease' ? 20 : n.type === 'Side_Effect' ? 12 : 9,
             borderWidth: 1.5,
-            shadow: false, // Zero neon bloom effects as requested
+            shadow: false,
             title: `<b>${n.label}</b><br/>Class: ${n.type}<br/>Community: ${comm.name}<br/>Degree: ${n.degree}`
           };
         })
       );
 
-      // Build styled edges: direct binding (solid), downstream inhibition (dashed red), transcriptional modulation (dotted blue)
+      // Build styled edges
       const visEdges = new DataSet(
         filteredData.visibleEdges.map(e => {
           let edgeColor = isDark ? '#334155' : '#cbd5e1';
@@ -220,7 +224,7 @@ export default function GraphViewer({
       networkInstance.on('click', (params: any) => {
         if (params.nodes.length > 0) {
           const nodeId = params.nodes[0];
-          const nodeObj = data.nodes.find(n => n.id === nodeId) || null;
+          const nodeObj = data.nodes.find(n => n.id.toLowerCase() === nodeId.toLowerCase()) || null;
           onSelectNode(nodeObj);
           onSelectEdge(null);
           applyHighlight(nodeId, visNodes, visEdges);
@@ -242,6 +246,17 @@ export default function GraphViewer({
         const scale = networkInstance.getScale();
         setZoomPct(Math.round(scale * 100));
       });
+
+      // If a node was already selected, apply focus & highlight on initial load
+      if (selectedNode) {
+        setTimeout(() => {
+          try {
+            networkInstance.selectNodes([selectedNode.id]);
+            networkInstance.focus(selectedNode.id, { scale: 1.35, animation: { duration: 600 } });
+            applyHighlight(selectedNode.id, visNodes, visEdges);
+          } catch (e) {}
+        }, 150);
+      }
     }
 
     initNetwork();
@@ -251,7 +266,7 @@ export default function GraphViewer({
     };
   }, [filteredData, theme, physicsSolver]);
 
-  // Apply neighborhood highlighting
+  // Apply neighborhood highlighting & dim unrelated nodes
   const applyHighlight = useCallback((selectedNodeId: string, visNodesDataSet?: any, visEdgesDataSet?: any) => {
     const ds = visDataSetRef.current;
     const nodes = visNodesDataSet || ds?.nodes;
@@ -261,42 +276,70 @@ export default function GraphViewer({
     const connectedNodes = new Set<string>();
     connectedNodes.add(selectedNodeId);
 
-    const connectedEdgesList = networkRef.current.getConnectedEdges(selectedNodeId);
+    const connectedEdgesList = networkRef.current.getConnectedEdges(selectedNodeId) || [];
     const connectedEdgesSet = new Set(connectedEdgesList);
 
-    const firstHopNodes = networkRef.current.getConnectedNodes(selectedNodeId) as string[];
+    const firstHopNodes = (networkRef.current.getConnectedNodes(selectedNodeId) || []) as string[];
     firstHopNodes.forEach(id => connectedNodes.add(id));
 
     if (highlightHop === 2) {
       firstHopNodes.forEach(nId => {
-        const secondHop = networkRef.current.getConnectedNodes(nId) as string[];
+        const secondHop = (networkRef.current.getConnectedNodes(nId) || []) as string[];
         secondHop.forEach(id => connectedNodes.add(id));
-        const secondEdges = networkRef.current.getConnectedEdges(nId) as string[];
+        const secondEdges = (networkRef.current.getConnectedEdges(nId) || []) as string[];
         secondEdges.forEach(id => connectedEdgesSet.add(id));
       });
     }
 
+    const rawNodesMap = new Map(filteredData.visibleNodes.map(n => [n.id, n]));
     const allVisNodes = nodes.get();
     nodes.update(allVisNodes.map((n: any) => {
       const isConnected = connectedNodes.has(n.id);
+      const isTarget = n.id === selectedNodeId;
+      const original = rawNodesMap.get(n.id);
+      const baseColor = PALETTE[original?.type || 'Gene'] || '#64748b';
+
       return {
         id: n.id,
-        opacity: isConnected ? 1.0 : 0.12,
-        color: isConnected ? undefined : { background: theme === 'dark' ? '#1e293b' : '#e2e8f0', border: 'transparent' },
-        font: { color: isConnected ? (theme === 'dark' ? '#ffffff' : '#000000') : 'rgba(148, 163, 184, 0.2)' }
+        opacity: isConnected ? 1.0 : 0.08,
+        color: isConnected 
+          ? {
+              background: baseColor,
+              border: isTarget ? (theme === 'dark' ? '#ffffff' : '#0f172a') : (theme === 'dark' ? '#1e293b' : '#ffffff')
+            }
+          : {
+              background: theme === 'dark' ? '#161f30' : '#e2e8f0',
+              border: 'transparent'
+            },
+        font: {
+          color: isConnected ? (theme === 'dark' ? '#f8fafc' : '#0f172a') : 'rgba(148, 163, 184, 0.15)',
+          size: isTarget ? 15 : (original?.type === 'Drug' ? 13 : 10)
+        },
+        borderWidth: isTarget ? 3 : 1.5
       };
     }));
 
+    const rawEdgesMap = new Map(filteredData.visibleEdges.map(e => [e.id, e]));
     const allVisEdges = edges.get();
     edges.update(allVisEdges.map((e: any) => {
       const isConnected = connectedEdgesSet.has(e.id);
+      const rawEdge = rawEdgesMap.get(e.id);
+
+      let baseEdgeColor = theme === 'dark' ? '#334155' : '#cbd5e1';
+      if (rawEdge?.relation === 'TARGETS') baseEdgeColor = theme === 'dark' ? '#10b981' : '#059669';
+      else if (rawEdge?.relation === 'CAUSES') baseEdgeColor = theme === 'dark' ? '#f87171' : '#ef4444';
+      else if (rawEdge?.relation === 'INVESTIGATED_FOR') baseEdgeColor = theme === 'dark' ? '#818cf8' : '#6366f1';
+      else if (rawEdge?.relation === 'PREDICTED') baseEdgeColor = theme === 'dark' ? '#fbbf24' : '#d97706';
+
       return {
         id: e.id,
-        color: isConnected ? undefined : { color: theme === 'dark' ? 'rgba(30,41,59,0.1)' : 'rgba(226,232,240,0.2)', opacity: 0.08 },
-        width: isConnected ? (e.width ? e.width * 1.5 : 2) : 0.8
+        color: isConnected
+          ? { color: baseEdgeColor, opacity: 0.95 }
+          : { color: theme === 'dark' ? 'rgba(30,41,59,0.06)' : 'rgba(226,232,240,0.12)', opacity: 0.06 },
+        width: isConnected ? (rawEdge?.width ? rawEdge.width * 1.8 : 2.5) : 0.6
       };
     }));
-  }, [highlightHop, theme]);
+  }, [highlightHop, theme, filteredData, PALETTE]);
 
   // Reset highlight
   const resetHighlight = useCallback((visNodesDataSet?: any, visEdgesDataSet?: any) => {
@@ -313,7 +356,8 @@ export default function GraphViewer({
         id: n.id,
         opacity: 1.0,
         color: { background: baseColor, border: theme === 'dark' ? '#1e293b' : '#ffffff' },
-        font: { color: theme === 'dark' ? '#f1f5f9' : '#0f172a' }
+        font: { color: theme === 'dark' ? '#f1f5f9' : '#0f172a' },
+        borderWidth: 1.5
       };
     }));
 
@@ -324,6 +368,34 @@ export default function GraphViewer({
     })));
   }, [filteredData, PALETTE, theme]);
 
+  // CRITICAL FIX: React immediately when selectedNode changes (from search bar, inspector, or analytics)
+  useEffect(() => {
+    if (!selectedNode || !networkRef.current || !visDataSetRef.current) return;
+    const nodeId = selectedNode.id;
+
+    // If node was hidden by a community filter, clear it so the node appears
+    const visNodes = visDataSetRef.current.nodes;
+    const nodeInVis = visNodes.get(nodeId);
+    if (!nodeInVis) {
+      setActiveCommunityFilter(null);
+    }
+
+    // Smooth focus and zoom into the selected node, dimming all others
+    setTimeout(() => {
+      if (!networkRef.current) return;
+      try {
+        networkRef.current.selectNodes([nodeId]);
+        networkRef.current.focus(nodeId, {
+          scale: 1.45,
+          animation: { duration: 700, easingFunction: 'easeInOutQuad' }
+        });
+        applyHighlight(nodeId);
+      } catch (err) {
+        console.warn('Focus on node failed', err);
+      }
+    }, 60);
+  }, [selectedNode, applyHighlight]);
+
   // React to external focused pathway
   useEffect(() => {
     if (!focusedPathway || !networkRef.current) return;
@@ -331,7 +403,7 @@ export default function GraphViewer({
     if (drugNode) {
       onSelectNode(drugNode);
       networkRef.current.focus(drugNode.id, {
-        scale: 1.25,
+        scale: 1.35,
         animation: { duration: 600, easingFunction: 'easeInOutQuad' }
       });
       applyHighlight(drugNode.id);
@@ -472,7 +544,7 @@ export default function GraphViewer({
       {/* Bottom Floating Legend: Node Classes & Edge Semantics */}
       <div className="absolute bottom-3 left-3 right-3 z-20 pointer-events-none flex flex-wrap items-end justify-between gap-2 text-[11px] font-mono">
         
-        {/* Node Categories (Clinical muted colors) */}
+        {/* Node Categories */}
         <div className="pointer-events-auto bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5 shadow-sm flex items-center gap-3">
           <span className="text-[10px] uppercase font-bold text-slate-400">Nodes:</span>
           

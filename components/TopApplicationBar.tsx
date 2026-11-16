@@ -50,6 +50,18 @@ export default function TopApplicationBar({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Handle keydown (e.g. Enter to select top match)
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      if (searchResults.length > 0) {
+        onSelectSearchResult(searchResults[0]);
+        setDropdownOpen(false);
+      }
+    } else if (e.key === 'Escape') {
+      setDropdownOpen(false);
+    }
+  };
+
   const breadcrumbSegments = activeBreadcrumb.split('>').map(s => s.trim());
 
   return (
@@ -88,18 +100,21 @@ export default function TopApplicationBar({
 
       {/* Center: Global Search Bar */}
       <div ref={searchContainerRef} className="relative w-64 md:w-80 lg:w-96 mx-3">
-        <div className="flex items-center gap-2 bg-slate-50 dark:bg-[#131b2c] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs transition focus-within:border-sky-500 dark:focus-within:border-sky-400 focus-within:bg-white dark:focus-within:bg-[#162034]">
+        <div className="flex items-center gap-2 bg-slate-50 dark:bg-[#131b2c] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs transition focus-within:border-sky-500 dark:focus-within:border-sky-400 focus-within:bg-white dark:focus-within:bg-[#162034] shadow-sm">
           <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
           <input
             type="text"
-            placeholder="Search SMILES, HGNC gene, UniProt ID, MeSH..."
+            placeholder="Search drug (e.g. Metformin), gene, disease..."
             value={searchQuery}
             onChange={(e) => {
               onSearchChange(e.target.value);
               setDropdownOpen(true);
             }}
-            onFocus={() => setDropdownOpen(true)}
-            className="bg-transparent border-none outline-none text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 w-full text-xs"
+            onFocus={() => {
+              if (searchQuery.trim().length > 0) setDropdownOpen(true);
+            }}
+            onKeyDown={handleKeyDown}
+            className="bg-transparent border-none outline-none text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 w-full text-xs font-mono"
           />
           {searchQuery && (
             <button
@@ -107,7 +122,7 @@ export default function TopApplicationBar({
                 onSearchChange('');
                 setDropdownOpen(false);
               }}
-              className="text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              className="text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 px-1"
             >
               ✕
             </button>
@@ -116,9 +131,10 @@ export default function TopApplicationBar({
 
         {/* Autocomplete Dropdown */}
         {dropdownOpen && searchResults.length > 0 && (
-          <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl overflow-hidden z-40 max-h-72 overflow-y-auto">
-            <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-900 text-[10px] font-mono uppercase text-slate-500 font-semibold border-b border-slate-200 dark:border-slate-800">
-              Matched Biomedical Entities ({searchResults.length})
+          <div className="absolute top-full left-0 right-0 mt-1 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl overflow-hidden z-50 max-h-80 overflow-y-auto">
+            <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-900 text-[10px] font-mono uppercase text-slate-500 font-semibold border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <span>Matched Entities ({searchResults.length})</span>
+              <span className="text-[9px] text-slate-400">Press Enter or Click</span>
             </div>
             {searchResults.map((node) => (
               <button
@@ -127,11 +143,15 @@ export default function TopApplicationBar({
                   onSelectSearchResult(node);
                   setDropdownOpen(false);
                 }}
-                className="w-full text-left px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between text-xs transition border-b border-slate-100 dark:border-slate-800/60 last:border-b-0"
+                className="w-full text-left px-3 py-2 hover:bg-sky-50/70 dark:hover:bg-slate-800 flex items-center justify-between text-xs transition border-b border-slate-100 dark:border-slate-800/60 last:border-b-0 group"
               >
                 <div>
-                  <span className="font-medium text-slate-900 dark:text-slate-100">{node.label}</span>
-                  <span className="text-[10px] text-slate-400 font-mono ml-2">deg: {node.degree}</span>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100 group-hover:text-sky-600 dark:group-hover:text-sky-400 transition font-mono">
+                    {node.label}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono ml-2">
+                    deg: {node.degree} links
+                  </span>
                 </div>
                 <span
                   className="text-[10px] px-1.5 py-0.5 rounded font-mono font-medium"

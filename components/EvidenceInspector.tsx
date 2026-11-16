@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   GraphData, GraphNode, GraphEdge 
 } from '@/types/graph';
-import { getDrugDossier, DRUG_DOSSIERS } from '@/data/dossierData';
+import { getDrugDossier } from '@/data/dossierData';
 import { getNodeCommunity } from '@/data/communities';
 import { 
   Dna, Pill, Activity, ExternalLink, Bookmark, ShieldCheck, 
   ChevronRight, BarChart2, FileText, FlaskConical, Target, 
-  HelpCircle, Sparkles, X, Info
+  HelpCircle, Sparkles, X, Info, AlertTriangle
 } from 'lucide-react';
 
 interface EvidenceInspectorProps {
@@ -30,6 +30,47 @@ export default function EvidenceInspector({
   onHighlightPathway
 }: EvidenceInspectorProps) {
   const [activeTab, setActiveTab] = useState<'evidence' | 'targets' | 'literature'>('evidence');
+
+  // Compute connections for the active node
+  const nodeConnections = useMemo(() => {
+    if (!selectedNode) return null;
+    const id = selectedNode.id.toLowerCase();
+
+    const targetingDrugs: { drug: string; relation: string; evidence?: string }[] = [];
+    const connectedGenes: { gene: string; relation: string; evidence?: string }[] = [];
+    const connectedDiseases: { disease: string; relation: string; evidence?: string }[] = [];
+    const connectedSideEffects: { sideEffect: string; relation: string; evidence?: string }[] = [];
+
+    data.edges.forEach(e => {
+      const src = e.source.toLowerCase();
+      const tgt = e.target.toLowerCase();
+
+      if (src === id) {
+        const otherNode = data.nodes.find(n => n.id.toLowerCase() === tgt);
+        if (otherNode?.type === 'Gene') connectedGenes.push({ gene: otherNode.id, relation: e.relation, evidence: e.evidence });
+        else if (otherNode?.type === 'Disease') connectedDiseases.push({ disease: otherNode.id, relation: e.relation, evidence: e.evidence });
+        else if (otherNode?.type === 'Side_Effect') connectedSideEffects.push({ sideEffect: otherNode.id, relation: e.relation, evidence: e.evidence });
+      } else if (tgt === id) {
+        const otherNode = data.nodes.find(n => n.id.toLowerCase() === src);
+        if (otherNode?.type === 'Drug') targetingDrugs.push({ drug: otherNode.id, relation: e.relation, evidence: e.evidence });
+        else if (otherNode?.type === 'Gene') connectedGenes.push({ gene: otherNode.id, relation: e.relation, evidence: e.evidence });
+        else if (otherNode?.type === 'Disease') connectedDiseases.push({ disease: otherNode.id, relation: e.relation, evidence: e.evidence });
+      }
+    });
+
+    // Check matching AI predictions
+    const predictions = data.predictions.filter(p => 
+      p.drug.toLowerCase() === id || p.disease.toLowerCase() === id
+    );
+
+    return {
+      targetingDrugs,
+      connectedGenes,
+      connectedDiseases,
+      connectedSideEffects,
+      predictions
+    };
+  }, [selectedNode, data]);
 
   // If edge selected
   if (selectedEdge) {
@@ -97,8 +138,168 @@ export default function EvidenceInspector({
     );
   }
 
-  // Active drug or fallback default
-  const activeDrugId = selectedNode?.type === 'Drug' ? selectedNode.id : 'Bortezomib';
+  // If Gene selected
+  if (selectedNode && selectedNode.type === 'Gene' && nodeConnections) {
+    const comm = getNodeCommunity(selectedNode.id, 'Gene');
+    return (
+      <aside className="w-[380px] h-full border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c121e] flex flex-col overflow-y-auto text-slate-800 dark:text-slate-200 select-text shrink-0 z-20">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-start justify-between">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 font-semibold">
+                  Target Protein / Gene
+                </span>
+                <span className="text-[10px] font-mono text-slate-400 truncate max-w-[150px]">
+                  {comm.name}
+                </span>
+              </div>
+              <h2 className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100 mt-1">
+                {selectedNode.label}
+              </h2>
+              <div className="text-xs text-slate-500 font-mono mt-0.5">
+                Degree: <strong className="text-slate-900 dark:text-slate-100">{selectedNode.degree}</strong> network connections
+              </div>
+            </div>
+            <button onClick={onClose} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-4 flex-1">
+          {/* Connected Drugs */}
+          <div>
+            <span className="text-[11px] font-bold font-mono uppercase text-slate-500 block mb-2">
+              Targeting Bioactive Compounds ({nodeConnections.targetingDrugs.length})
+            </span>
+            <div className="space-y-1.5">
+              {nodeConnections.targetingDrugs.map((d, i) => (
+                <button
+                  key={i}
+                  onClick={() => onSelectNodeById(d.drug)}
+                  className="w-full text-left p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#131b2c] hover:border-sky-500/50 flex items-center justify-between text-xs transition"
+                >
+                  <div className="flex items-center gap-1.5 font-mono font-semibold text-sky-700 dark:text-sky-400">
+                    <Pill className="w-3.5 h-3.5" />
+                    <span>{d.drug}</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400">{d.evidence || 'Binding Assay'}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Associated Diseases */}
+          {nodeConnections.connectedDiseases.length > 0 && (
+            <div>
+              <span className="text-[11px] font-bold font-mono uppercase text-slate-500 block mb-2">
+                Downstream Disease Links ({nodeConnections.connectedDiseases.length})
+              </span>
+              <div className="space-y-1.5">
+                {nodeConnections.connectedDiseases.map((d, i) => (
+                  <div
+                    key={i}
+                    className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#131b2c] flex items-center justify-between text-xs"
+                  >
+                    <span className="font-semibold text-rose-700 dark:text-rose-400 capitalize">{d.disease}</span>
+                    <span className="text-[10px] font-mono text-slate-400">{d.relation}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  // If Disease selected
+  if (selectedNode && selectedNode.type === 'Disease' && nodeConnections) {
+    return (
+      <aside className="w-[380px] h-full border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c121e] flex flex-col overflow-y-auto text-slate-800 dark:text-slate-200 select-text shrink-0 z-20">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-start justify-between">
+            <div>
+              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/30 font-semibold">
+                Clinical Indication
+              </span>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 capitalize mt-1">
+                {selectedNode.label}
+              </h2>
+              <div className="text-xs text-slate-500 font-mono mt-0.5">
+                Total Links: {selectedNode.degree}
+              </div>
+            </div>
+            <button onClick={onClose} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-4 flex-1">
+          {/* AI Repurposing Predictions for this disease */}
+          {nodeConnections.predictions.length > 0 && (
+            <div>
+              <span className="text-[11px] font-bold font-mono uppercase text-slate-500 block mb-2">
+                Top AI Repurposing Predictions ({nodeConnections.predictions.length})
+              </span>
+              <div className="space-y-2">
+                {nodeConnections.predictions.map((p, i) => (
+                  <div
+                    key={i}
+                    className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#131b2c] text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between font-mono">
+                      <button 
+                        onClick={() => onSelectNodeById(p.drug)}
+                        className="font-bold text-sky-700 dark:text-sky-400 hover:underline"
+                      >
+                        {p.drug}
+                      </button>
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {(p.score * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500">{p.status}</div>
+                    <button
+                      onClick={() => onHighlightPathway(p.drug, p.disease)}
+                      className="text-[10px] text-sky-600 dark:text-sky-400 hover:underline font-mono flex items-center gap-0.5 pt-1"
+                    >
+                      <span>Highlight Pathway Axis ➔</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Connected Targets */}
+          {nodeConnections.connectedGenes.length > 0 && (
+            <div>
+              <span className="text-[11px] font-bold font-mono uppercase text-slate-500 block mb-2">
+                Implicated Protein Targets ({nodeConnections.connectedGenes.length})
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {nodeConnections.connectedGenes.map((g, i) => (
+                  <button
+                    key={i}
+                    onClick={() => onSelectNodeById(g.gene)}
+                    className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950 font-mono text-xs text-emerald-700 dark:text-emerald-400 border border-slate-200 dark:border-slate-700"
+                  >
+                    {g.gene}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  // Active drug: dynamically use selectedNode if type is Drug, or fallback to first drug
+  const activeDrugId = selectedNode?.type === 'Drug' ? selectedNode.id : (selectedNode?.id || 'Metformin');
   const dossier = getDrugDossier(activeDrugId);
   const community = getNodeCommunity(dossier.id, 'Drug');
 
@@ -111,13 +312,13 @@ export default function EvidenceInspector({
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-sky-500/10 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/30 font-semibold">
-                {selectedNode ? selectedNode.type : 'Drug Reference Dossier'}
+                Bioactive Drug Dossier
               </span>
-              <span className="text-[10px] font-mono text-slate-400">
+              <span className="text-[10px] font-mono text-slate-400 truncate max-w-[130px]">
                 {community.name}
               </span>
             </div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight mt-1">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight mt-1 font-mono">
               {dossier.id}
             </h2>
             <div className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
@@ -161,7 +362,7 @@ export default function EvidenceInspector({
               : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
           }`}
         >
-          Repurposing Evidence
+          Repurposing
         </button>
         <button
           onClick={() => setActiveTab('targets')}

@@ -183,6 +183,10 @@ export default function Home() {
         onSelectSearchResult={(node) => {
           handleSelectNode(node);
           setFocusedPathway(null);
+          setSearchQuery('');
+          if (currentView !== 'clusters') {
+            setCurrentView('clusters');
+          }
         }}
         theme={theme}
         onToggleTheme={() => setTheme(prev => prev === 'light' ? 'dark' : 'light')}
