@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
-import { GraphData, GraphNode, GraphEdge, NodeType } from '@/types/graph';
+import { GraphData, GraphNode, GraphEdge, NodeType, EvidenceTier, OrganSystem } from '@/types/graph';
+import { BIOLOGICAL_COMMUNITIES, getNodeCommunity, BiologicalCommunity } from '@/data/communities';
 import { 
-  Search, Play, Pause, RotateCcw, ZoomIn, ZoomOut, Maximize2, 
-  Layers, Eye, EyeOff, Sparkles, SlidersHorizontal, Info, ShieldAlert
+  Search, Play, Pause, RotateCcw, ZoomIn, ZoomOut, Sparkles, 
+  Layers, GitFork, Sliders, ShieldAlert, Cpu
 } from 'lucide-react';
 
 interface GraphViewerProps {
@@ -13,24 +14,13 @@ interface GraphViewerProps {
   selectedEdge: GraphEdge | null;
   onSelectNode: (node: GraphNode | null) => void;
   onSelectEdge: (edge: GraphEdge | null) => void;
-  focusedPathway?: { drug: string; disease: string; intermediate?: string } | null;
+  focusedPathway?: { drug: string; disease: string } | null;
+  theme: 'light' | 'dark';
+  minDegree: number;
+  selectedTiers: Record<EvidenceTier, boolean>;
+  selectedOrgans: Record<OrganSystem, boolean>;
+  selectedCommunities: Record<string, boolean>;
 }
-
-const TYPE_CONFIG = {
-  Drug: { label: 'Drugs', color: '#00d2ff', bg: 'bg-[#00d2ff]/20', border: 'border-[#00d2ff]', text: 'text-[#00d2ff]' },
-  Disease: { label: 'Diseases', color: '#ff4757', bg: 'bg-[#ff4757]/20', border: 'border-[#ff4757]', text: 'text-[#ff4757]' },
-  Gene: { label: 'Genes', color: '#2ecc71', bg: 'bg-[#2ecc71]/20', border: 'border-[#2ecc71]', text: 'text-[#2ecc71]' },
-  Side_Effect: { label: 'Side Effects', color: '#ffa502', bg: 'bg-[#ffa502]/20', border: 'border-[#ffa502]', text: 'text-[#ffa502]' },
-};
-
-const RELATION_CONFIG: Record<string, { label: string; color: string }> = {
-  TARGETS: { label: 'TARGETS', color: '#2ecc71' },
-  TREATS: { label: 'TREATS', color: '#00d2ff' },
-  INVESTIGATED_FOR: { label: 'INVESTIGATED_FOR', color: '#a29bfe' },
-  CAUSES: { label: 'CAUSES', color: '#ff6b81' },
-  ASSOCIATED_WITH: { label: 'ASSOCIATED_WITH', color: '#70a1ff' },
-  PREDICTED: { label: 'PREDICTED (AI)', color: '#f1c40f' }
-};
 
 export default function GraphViewer({
   data,
@@ -38,42 +28,54 @@ export default function GraphViewer({
   selectedEdge,
   onSelectNode,
   onSelectEdge,
-  focusedPathway
+  focusedPathway,
+  theme,
+  minDegree,
+  selectedTiers,
+  selectedOrgans,
+  selectedCommunities
 }: GraphViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const networkRef = useRef<any>(null);
   const visDataSetRef = useRef<{ nodes: any; edges: any } | null>(null);
 
-  // Filter States
-  const [enabledTypes, setEnabledTypes] = useState<Record<NodeType, boolean>>({
-    Drug: true,
-    Disease: true,
-    Gene: true,
-    Side_Effect: true
-  });
-
-  const [enabledRelations, setEnabledRelations] = useState<Record<string, boolean>>({
-    TARGETS: true,
-    TREATS: true,
-    INVESTIGATED_FOR: true,
-    CAUSES: true,
-    ASSOCIATED_WITH: true,
-    PREDICTED: true
-  });
-
-  const [minDegree, setMinDegree] = useState<number>(0);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState<GraphNode[]>([]);
+  const [physicsSolver, setPhysicsSolver] = useState<'barnesHut' | 'forceAtlas2Based'>('forceAtlas2Based');
   const [physicsActive, setPhysicsActive] = useState<boolean>(true);
   const [highlightHop, setHighlightHop] = useState<1 | 2>(1);
-  const [showFilterModal, setShowFilterModal] = useState<boolean>(false);
-  const [graphStats, setGraphStats] = useState({ visibleNodes: 0, visibleEdges: 0 });
+  const [zoomPct, setZoomPct] = useState<number>(100);
+  const [activeCommunityFilter, setActiveCommunityFilter] = useState<string | null>(null);
+
+  // Muted, accessible categorical color palette
+  const PALETTE = useMemo(() => ({
+    Drug: theme === 'dark' ? '#38bdf8' : '#0284c7',        // Sky / clinical cyan
+    Gene: theme === 'dark' ? '#34d399' : '#059669',        // Emerald / target green
+    Disease: theme === 'dark' ? '#f87171' : '#dc2626',     // Rose / clinical red
+    Side_Effect: theme === 'dark' ? '#fbbf24' : '#d97706'  // Amber / adverse
+  }), [theme]);
+
+  // Pre-calculate positions grouped by biological communities so it never collapses into a hairball
+  const communityCenters = useMemo(() => {
+    const centers: Record<string, { x: number; y: number }> = {};
+    const count = BIOLOGICAL_COMMUNITIES.length;
+    const radius = 550; // spread radius for community clusters
+
+    BIOLOGICAL_COMMUNITIES.forEach((comm, idx) => {
+      const angle = (idx / count) * 2 * Math.PI;
+      centers[comm.id] = {
+        x: Math.round(radius * Math.cos(angle)),
+        y: Math.round(radius * Math.sin(angle))
+      };
+    });
+    return centers;
+  }, []);
 
   // Filter nodes & edges
   const filteredData = useMemo(() => {
     const visibleNodes = data.nodes.filter(n => {
-      if (!enabledTypes[n.type]) return false;
       if (n.degree < minDegree) return false;
+      const comm = getNodeCommunity(n.id, n.type);
+      if (selectedCommunities[comm.id] === false) return false;
+      if (activeCommunityFilter && comm.id !== activeCommunityFilter) return false;
       return true;
     });
 
@@ -81,34 +83,11 @@ export default function GraphViewer({
 
     const visibleEdges = data.edges.filter(e => {
       if (!visibleNodeIds.has(e.source) || !visibleNodeIds.has(e.target)) return false;
-      const relKey = e.relation.startsWith('PREDICTED') ? 'PREDICTED' : e.relation;
-      if (enabledRelations[relKey] === false) return false;
       return true;
     });
 
     return { visibleNodes, visibleEdges };
-  }, [data, enabledTypes, enabledRelations, minDegree]);
-
-  // Update stats
-  useEffect(() => {
-    setGraphStats({
-      visibleNodes: filteredData.visibleNodes.length,
-      visibleEdges: filteredData.visibleEdges.length
-    });
-  }, [filteredData]);
-
-  // Handle Search Query Auto-suggest
-  useEffect(() => {
-    if (!searchQuery.trim()) {
-      setSearchResults([]);
-      return;
-    }
-    const q = searchQuery.toLowerCase();
-    const matches = data.nodes
-      .filter(n => n.label.toLowerCase().includes(q))
-      .slice(0, 8);
-    setSearchResults(matches);
-  }, [searchQuery, data.nodes]);
+  }, [data, minDegree, selectedCommunities, activeCommunityFilter]);
 
   // Initialize Vis Network
   useEffect(() => {
@@ -120,75 +99,114 @@ export default function GraphViewer({
       const { Network } = await import('vis-network/peer');
       const { DataSet } = await import('vis-data/peer');
 
+      const isDark = theme === 'dark';
+
+      // Build clustered nodes
       const visNodes = new DataSet(
-        filteredData.visibleNodes.map(n => ({
-          id: n.id,
-          label: n.label,
-          color: {
-            background: n.color,
-            border: '#ffffff',
-            highlight: { background: '#ffffff', border: n.color }
-          },
-          font: { color: '#f1f5f9', size: n.type === 'Drug' || n.type === 'Disease' ? 14 : 11, face: 'system-ui' },
-          shape: n.shape || 'dot',
-          size: Math.min(Math.max(n.size || 14, 12), 32),
-          title: `<b>${n.label}</b><br/>Type: ${n.type}<br/>Connections: ${n.degree}`,
-          borderWidth: 1.5,
-          shadow: { enabled: true, color: 'rgba(0,0,0,0.5)', size: 5, x: 2, y: 2 }
-        }))
+        filteredData.visibleNodes.map(n => {
+          const comm = getNodeCommunity(n.id, n.type);
+          const center = communityCenters[comm.id] || { x: 0, y: 0 };
+          const jitterX = (Math.random() - 0.5) * 220;
+          const jitterY = (Math.random() - 0.5) * 220;
+
+          const baseColor = PALETTE[n.type] || '#64748b';
+
+          return {
+            id: n.id,
+            label: n.label,
+            x: center.x + jitterX,
+            y: center.y + jitterY,
+            color: {
+              background: baseColor,
+              border: isDark ? '#1e293b' : '#ffffff',
+              highlight: {
+                background: '#ffffff',
+                border: baseColor
+              }
+            },
+            font: {
+              color: isDark ? '#f1f5f9' : '#0f172a',
+              size: n.type === 'Drug' ? 13 : n.type === 'Disease' ? 14 : 10,
+              face: 'Inter, system-ui, sans-serif'
+            },
+            shape: n.type === 'Drug' ? 'diamond' : n.type === 'Disease' ? 'hexagon' : n.type === 'Side_Effect' ? 'triangle' : 'dot',
+            size: n.type === 'Drug' ? 18 : n.type === 'Disease' ? 20 : n.type === 'Side_Effect' ? 12 : 9,
+            borderWidth: 1.5,
+            shadow: false, // Zero neon bloom effects as requested
+            title: `<b>${n.label}</b><br/>Class: ${n.type}<br/>Community: ${comm.name}<br/>Degree: ${n.degree}`
+          };
+        })
       );
 
+      // Build styled edges: direct binding (solid), downstream inhibition (dashed red), transcriptional modulation (dotted blue)
       const visEdges = new DataSet(
-        filteredData.visibleEdges.map(e => ({
-          id: e.id,
-          from: e.source,
-          to: e.target,
-          label: e.relation === 'PREDICTED' ? 'PREDICTED' : undefined,
-          color: {
-            color: e.color || '#57606f',
-            highlight: '#ffffff',
-            opacity: 0.6
-          },
-          font: { color: '#f1c40f', size: 9, strokeWidth: 0, align: 'top' },
-          dashes: e.dashes || e.relation === 'PREDICTED' || e.relation === 'INVESTIGATED_FOR',
-          width: e.width || 1.5,
-          arrows: e.relation === 'TARGETS' || e.relation === 'CAUSES' || e.relation === 'TREATS' ? { to: { enabled: true, scaleFactor: 0.5 } } : undefined,
-          title: `${e.relation} (confidence: ${e.confidence})<br/>${e.evidence || ''}`
-        }))
+        filteredData.visibleEdges.map(e => {
+          let edgeColor = isDark ? '#334155' : '#cbd5e1';
+          let dashes: any = false;
+          let width = 1.2;
+
+          if (e.relation === 'TARGETS') {
+            edgeColor = isDark ? '#10b981' : '#059669'; // Direct binding (emerald)
+            width = 1.6;
+          } else if (e.relation === 'CAUSES') {
+            edgeColor = isDark ? '#f87171' : '#ef4444'; // Downstream adverse / inhibition (dashed red)
+            dashes = [5, 4];
+            width = 1.4;
+          } else if (e.relation === 'INVESTIGATED_FOR') {
+            edgeColor = isDark ? '#818cf8' : '#6366f1'; // Transcriptional / trial (dotted indigo)
+            dashes = [2, 3];
+            width = 1.8;
+          } else if (e.relation === 'PREDICTED') {
+            edgeColor = isDark ? '#fbbf24' : '#d97706'; // ML predicted link (solid amber)
+            width = 2.4;
+          }
+
+          return {
+            id: e.id,
+            from: e.source,
+            to: e.target,
+            color: {
+              color: edgeColor,
+              highlight: isDark ? '#ffffff' : '#0f172a',
+              opacity: 0.7
+            },
+            dashes: dashes,
+            width: width,
+            arrows: e.relation === 'TARGETS' || e.relation === 'CAUSES' ? { to: { enabled: true, scaleFactor: 0.4 } } : undefined,
+            title: `<b>${e.relation}</b><br/>Confidence: ${(e.confidence * 100).toFixed(0)}%<br/>Evidence: ${e.evidence || 'Curated'}`
+          };
+        })
       );
 
       visDataSetRef.current = { nodes: visNodes, edges: visEdges };
 
       const options = {
-        nodes: {
-          scaling: { min: 10, max: 35 }
-        },
-        edges: {
-          smooth: {
-            enabled: true,
-            type: 'continuous',
-            roundness: 0.2
-          }
-        },
         physics: {
           enabled: physicsActive,
-          solver: 'forceAtlas2Based',
+          solver: physicsSolver,
           forceAtlas2Based: {
-            gravitationalConstant: -40,
-            centralGravity: 0.015,
-            springLength: 80,
-            springConstant: 0.08,
-            damping: 0.6,
-            avoidOverlap: 0.5
+            gravitationalConstant: -60,
+            centralGravity: 0.01,
+            springLength: 90,
+            springConstant: 0.06,
+            damping: 0.7,
+            avoidOverlap: 0.6
+          },
+          barnesHut: {
+            gravitationalConstant: -2500,
+            centralGravity: 0.15,
+            springLength: 85,
+            springConstant: 0.05,
+            damping: 0.6
           },
           stabilization: {
-            iterations: 80,
+            iterations: 60,
             updateInterval: 25
           }
         },
         interaction: {
           hover: true,
-          tooltipDelay: 150,
+          tooltipDelay: 120,
           hideEdgesOnDrag: true,
           navigationButtons: false,
           keyboard: false
@@ -198,7 +216,7 @@ export default function GraphViewer({
       networkInstance = new Network(containerRef.current, { nodes: visNodes, edges: visEdges }, options);
       networkRef.current = networkInstance;
 
-      // Click Event
+      // Event handlers
       networkInstance.on('click', (params: any) => {
         if (params.nodes.length > 0) {
           const nodeId = params.nodes[0];
@@ -218,16 +236,20 @@ export default function GraphViewer({
           resetHighlight(visNodes, visEdges);
         }
       });
+
+      // Update zoom level tracker
+      networkInstance.on('zoom', () => {
+        const scale = networkInstance.getScale();
+        setZoomPct(Math.round(scale * 100));
+      });
     }
 
     initNetwork();
 
     return () => {
-      if (networkInstance) {
-        networkInstance.destroy();
-      }
+      if (networkInstance) networkInstance.destroy();
     };
-  }, [filteredData]);
+  }, [filteredData, theme, physicsSolver]);
 
   // Apply neighborhood highlighting
   const applyHighlight = useCallback((selectedNodeId: string, visNodesDataSet?: any, visEdgesDataSet?: any) => {
@@ -239,14 +261,12 @@ export default function GraphViewer({
     const connectedNodes = new Set<string>();
     connectedNodes.add(selectedNodeId);
 
-    // 1-hop
     const connectedEdgesList = networkRef.current.getConnectedEdges(selectedNodeId);
     const connectedEdgesSet = new Set(connectedEdgesList);
 
     const firstHopNodes = networkRef.current.getConnectedNodes(selectedNodeId) as string[];
     firstHopNodes.forEach(id => connectedNodes.add(id));
 
-    // 2-hop if enabled
     if (highlightHop === 2) {
       firstHopNodes.forEach(nId => {
         const secondHop = networkRef.current.getConnectedNodes(nId) as string[];
@@ -257,30 +277,26 @@ export default function GraphViewer({
     }
 
     const allVisNodes = nodes.get();
-    const updateNodes = allVisNodes.map((n: any) => {
+    nodes.update(allVisNodes.map((n: any) => {
       const isConnected = connectedNodes.has(n.id);
       return {
         id: n.id,
-        opacity: isConnected ? 1.0 : 0.15,
-        color: isConnected 
-          ? undefined 
-          : { background: '#334155', border: '#475569' },
-        font: { color: isConnected ? '#f1f5f9' : 'rgba(255,255,255,0.15)' }
+        opacity: isConnected ? 1.0 : 0.12,
+        color: isConnected ? undefined : { background: theme === 'dark' ? '#1e293b' : '#e2e8f0', border: 'transparent' },
+        font: { color: isConnected ? (theme === 'dark' ? '#ffffff' : '#000000') : 'rgba(148, 163, 184, 0.2)' }
       };
-    });
-    nodes.update(updateNodes);
+    }));
 
     const allVisEdges = edges.get();
-    const updateEdges = allVisEdges.map((e: any) => {
+    edges.update(allVisEdges.map((e: any) => {
       const isConnected = connectedEdgesSet.has(e.id);
       return {
         id: e.id,
-        color: isConnected ? undefined : { color: 'rgba(71,85,105,0.15)', opacity: 0.1 },
-        width: isConnected ? (e.width ? e.width * 1.5 : 2.5) : 1
+        color: isConnected ? undefined : { color: theme === 'dark' ? 'rgba(30,41,59,0.1)' : 'rgba(226,232,240,0.2)', opacity: 0.08 },
+        width: isConnected ? (e.width ? e.width * 1.5 : 2) : 0.8
       };
-    });
-    edges.update(updateEdges);
-  }, [highlightHop]);
+    }));
+  }, [highlightHop, theme]);
 
   // Reset highlight
   const resetHighlight = useCallback((visNodesDataSet?: any, visEdgesDataSet?: any) => {
@@ -290,359 +306,224 @@ export default function GraphViewer({
     if (!nodes || !edges) return;
 
     const rawNodesMap = new Map(filteredData.visibleNodes.map(n => [n.id, n]));
-    const allVisNodes = nodes.get();
-    const resetNodes = allVisNodes.map((n: any) => {
+    nodes.update(nodes.get().map((n: any) => {
       const original = rawNodesMap.get(n.id);
+      const baseColor = PALETTE[original?.type || 'Gene'] || '#64748b';
       return {
         id: n.id,
         opacity: 1.0,
-        color: {
-          background: original?.color || '#00d2ff',
-          border: '#ffffff'
-        },
-        font: { color: '#f1f5f9' }
+        color: { background: baseColor, border: theme === 'dark' ? '#1e293b' : '#ffffff' },
+        font: { color: theme === 'dark' ? '#f1f5f9' : '#0f172a' }
       };
-    });
-    nodes.update(resetNodes);
+    }));
 
-    const rawEdgesMap = new Map(filteredData.visibleEdges.map(e => [e.id, e]));
-    const allVisEdges = edges.get();
-    const resetEdges = allVisEdges.map((e: any) => {
-      const original = rawEdgesMap.get(e.id);
-      return {
-        id: e.id,
-        color: {
-          color: original?.color || '#57606f',
-          opacity: 0.6
-        },
-        width: original?.width || 1.5
-      };
-    });
-    edges.update(resetEdges);
-  }, [filteredData]);
+    edges.update(edges.get().map((e: any) => ({
+      id: e.id,
+      color: undefined,
+      width: undefined
+    })));
+  }, [filteredData, PALETTE, theme]);
 
-  // React to external focus pathway (from predictions table)
+  // React to external focused pathway
   useEffect(() => {
-    if (!focusedPathway || !networkRef.current || !visDataSetRef.current) return;
-
-    const { drug, disease, intermediate } = focusedPathway;
-
-    // Check if drug exists
-    const drugNode = data.nodes.find(n => n.id.toLowerCase() === drug.toLowerCase());
+    if (!focusedPathway || !networkRef.current) return;
+    const drugNode = data.nodes.find(n => n.id.toLowerCase() === focusedPathway.drug.toLowerCase());
     if (drugNode) {
       onSelectNode(drugNode);
       networkRef.current.focus(drugNode.id, {
-        scale: 1.2,
-        animation: { duration: 800, easingFunction: 'easeInOutQuad' }
+        scale: 1.25,
+        animation: { duration: 600, easingFunction: 'easeInOutQuad' }
       });
       applyHighlight(drugNode.id);
     }
   }, [focusedPathway, data.nodes, onSelectNode, applyHighlight]);
 
-  // Handle focus from Search Selection
-  const handleSelectSearchResult = (node: GraphNode) => {
-    setSearchQuery('');
-    setSearchResults([]);
-    onSelectNode(node);
-    if (networkRef.current) {
-      networkRef.current.focus(node.id, {
-        scale: 1.3,
-        animation: { duration: 600, easingFunction: 'easeInOutQuad' }
+  // Focus a specific community envelope
+  const handleFocusCommunity = (commId: string) => {
+    if (!networkRef.current) return;
+    const center = communityCenters[commId];
+    if (center) {
+      networkRef.current.moveTo({
+        position: { x: center.x, y: center.y },
+        scale: 0.9,
+        animation: { duration: 700, easingFunction: 'easeInOutQuad' }
       });
-      applyHighlight(node.id);
+      setActiveCommunityFilter(activeCommunityFilter === commId ? null : commId);
     }
-  };
-
-  // Toggle Physics
-  const togglePhysics = () => {
-    if (networkRef.current) {
-      const next = !physicsActive;
-      networkRef.current.setOptions({ physics: { enabled: next } });
-      setPhysicsActive(next);
-    }
-  };
-
-  // Zoom controls
-  const handleZoomIn = () => {
-    if (networkRef.current) {
-      const scale = networkRef.current.getScale();
-      networkRef.current.moveTo({ scale: scale * 1.3, animation: true });
-    }
-  };
-
-  const handleZoomOut = () => {
-    if (networkRef.current) {
-      const scale = networkRef.current.getScale();
-      networkRef.current.moveTo({ scale: scale * 0.7, animation: true });
-    }
-  };
-
-  const handleFit = () => {
-    if (networkRef.current) {
-      networkRef.current.fit({ animation: { duration: 600, easingFunction: 'easeInOutQuad' } });
-      resetHighlight();
-      onSelectNode(null);
-      onSelectEdge(null);
-    }
-  };
-
-  // Type Toggle
-  const toggleType = (type: NodeType) => {
-    setEnabledTypes(prev => ({ ...prev, [type]: !prev[type] }));
-  };
-
-  // Relation Toggle
-  const toggleRelation = (rel: string) => {
-    setEnabledRelations(prev => ({ ...prev, [rel]: !prev[rel] }));
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-[#0b101e] overflow-hidden select-none">
-      {/* Top Floating Control Bar */}
-      <div className="absolute top-4 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-3 pointer-events-none">
-        
-        {/* Left: Search Box */}
-        <div className="pointer-events-auto relative w-72 sm:w-80">
-          <div className="flex items-center gap-2 bg-[#162032]/90 backdrop-blur-md border border-slate-700/80 rounded-xl px-3 py-2 shadow-lg shadow-black/40 text-sm">
-            <Search className="w-4 h-4 text-cyan-400 shrink-0" />
-            <input
-              type="text"
-              placeholder="Search drug, gene, disease..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="bg-transparent border-none outline-none text-slate-200 placeholder-slate-400 w-full text-xs sm:text-sm"
-            />
-            {searchQuery && (
-              <button 
-                onClick={() => setSearchQuery('')}
-                className="text-xs text-slate-400 hover:text-slate-200"
-              >
-                ✕
-              </button>
-            )}
-          </div>
-
-          {/* Autocomplete Dropdown */}
-          {searchResults.length > 0 && (
-            <div className="absolute top-full left-0 right-0 mt-1 bg-[#162032] border border-slate-700 rounded-xl shadow-2xl overflow-hidden z-30 max-h-64 overflow-y-auto">
-              {searchResults.map(node => (
-                <button
-                  key={node.id}
-                  onClick={() => handleSelectSearchResult(node)}
-                  className="w-full text-left px-3 py-2 hover:bg-slate-700/60 flex items-center justify-between text-xs transition-colors border-b border-slate-800 last:border-b-0"
-                >
-                  <span className="font-medium text-slate-200">{node.label}</span>
-                  <span 
-                    className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold uppercase tracking-wider"
-                    style={{ backgroundColor: `${node.color}25`, color: node.color }}
-                  >
-                    {node.type}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Right: Quick Action Controls */}
-        <div className="pointer-events-auto flex items-center gap-2 bg-[#162032]/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-1.5 shadow-lg shadow-black/40">
-          {/* Hop toggle */}
-          <button
-            onClick={() => {
-              const nextHop = highlightHop === 1 ? 2 : 1;
-              setHighlightHop(nextHop);
-              if (selectedNode) applyHighlight(selectedNode.id);
-            }}
-            title={`Highlight depth: ${highlightHop}-hop neighborhood`}
-            className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700 border border-slate-700 transition"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>{highlightHop} Hop</span>
-          </button>
-
-          {/* Physics Play/Pause */}
-          <button
-            onClick={togglePhysics}
-            title={physicsActive ? 'Pause Layout Physics' : 'Resume Layout Physics'}
-            className={`p-1.5 rounded-lg border transition ${
-              physicsActive 
-                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' 
-                : 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-            }`}
-          >
-            {physicsActive ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-          </button>
-
-          {/* Reset / Fit View */}
-          <button
-            onClick={handleFit}
-            title="Fit to screen & reset selection"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
-          >
-            <RotateCcw className="w-4 h-4" />
-          </button>
-
-          {/* Zoom In */}
-          <button
-            onClick={handleZoomIn}
-            title="Zoom In"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-
-          {/* Zoom Out */}
-          <button
-            onClick={handleZoomOut}
-            title="Zoom Out"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-
-          {/* Filter Drawer Toggle */}
-          <button
-            onClick={() => setShowFilterModal(!showFilterModal)}
-            title="Filter graph layers"
-            className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border transition ${
-              showFilterModal 
-                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-semibold' 
-                : 'bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700'
-            }`}
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Filters</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Main Canvas */}
+    <div className="relative w-full h-full bg-slate-100 dark:bg-[#070b12] flex flex-col overflow-hidden select-none">
+      
+      {/* Central Interactive Canvas */}
       <div 
         ref={containerRef} 
         className="w-full h-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* Bottom Floating Legend & Stats Bar */}
-      <div className="absolute bottom-4 left-4 right-4 z-20 pointer-events-none flex flex-wrap items-end justify-between gap-3">
-        {/* Entity Legend Badges (Clickable toggles) */}
-        <div className="pointer-events-auto bg-[#162032]/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-2.5 shadow-xl flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mr-1">Entities:</span>
-          {(['Drug', 'Disease', 'Gene', 'Side_Effect'] as NodeType[]).map(type => {
-            const cfg = TYPE_CONFIG[type];
-            const isEnabled = enabledTypes[type];
-            const count = data.summary.nodeTypeCounts[type] || 0;
+      {/* Top Floating HUD: Controls & Legend */}
+      <div className="absolute top-3 left-3 right-3 z-20 pointer-events-none flex flex-wrap items-center justify-between gap-2">
+        
+        {/* Left: Community Cluster Envelope Selectors */}
+        <div className="pointer-events-auto flex items-center gap-1.5 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-lg p-1.5 shadow-sm text-xs overflow-x-auto max-w-2xl">
+          <span className="text-[10px] font-mono font-bold uppercase text-slate-400 px-1">Clusters:</span>
+          {BIOLOGICAL_COMMUNITIES.slice(0, 5).map(comm => {
+            const active = activeCommunityFilter === comm.id;
             return (
               <button
-                key={type}
-                onClick={() => toggleType(type)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-all ${
-                  isEnabled 
-                    ? `${cfg.bg} ${cfg.border} ${cfg.text} opacity-100` 
-                    : 'bg-slate-800/60 border-slate-700 text-slate-500 line-through opacity-50'
+                key={comm.id}
+                onClick={() => handleFocusCommunity(comm.id)}
+                className={`px-2 py-0.5 rounded text-[10px] font-mono transition border ${
+                  active 
+                    ? `${comm.badgeBg} ${comm.borderCol} ${comm.badgeText} font-bold`
+                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
-                title={`Toggle ${cfg.label} (${count})`}
+                title={`Focus community: ${comm.name}`}
               >
-                <span 
-                  className="w-2.5 h-2.5 rounded-full inline-block"
-                  style={{ backgroundColor: cfg.color }}
-                />
-                <span>{cfg.label}</span>
-                <span className="text-[10px] opacity-75 font-mono">({count})</span>
+                {comm.name.split(' ')[0]}
               </button>
             );
           })}
         </div>
 
-        {/* Graph Live Counter */}
-        <div className="pointer-events-auto bg-[#162032]/90 backdrop-blur-md border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs text-slate-300 shadow-xl flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Showing: <strong>{graphStats.visibleNodes}</strong> nodes</span>
-          </div>
-          <span className="text-slate-600">|</span>
-          <div><strong>{graphStats.visibleEdges}</strong> relations</div>
+        {/* Right: Floating Graph HUD Controls */}
+        <div className="pointer-events-auto flex items-center gap-1.5 bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-lg p-1 shadow-sm text-xs font-mono">
+          
+          {/* Zoom Level Indicator */}
+          <span className="px-2 py-0.5 text-[10px] text-slate-500 font-mono">
+            {zoomPct}%
+          </span>
+
+          <div className="h-4 w-[1px] bg-slate-200 dark:bg-slate-800" />
+
+          {/* Hop Selector */}
+          <button
+            onClick={() => {
+              const next = highlightHop === 1 ? 2 : 1;
+              setHighlightHop(next);
+              if (selectedNode) applyHighlight(selectedNode.id);
+            }}
+            className="flex items-center gap-1 px-2 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] text-slate-700 dark:text-slate-300"
+            title="Toggle neighborhood expansion distance"
+          >
+            <Sparkles className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+            <span>{highlightHop}-Hop</span>
+          </button>
+
+          <div className="h-4 w-[1px] bg-slate-200 dark:bg-slate-800" />
+
+          {/* Physics Solver Switcher */}
+          <button
+            onClick={() => setPhysicsSolver(prev => prev === 'forceAtlas2Based' ? 'barnesHut' : 'forceAtlas2Based')}
+            className="px-2 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-[10px] text-slate-600 dark:text-slate-400"
+            title={`Active Physics: ${physicsSolver}`}
+          >
+            {physicsSolver === 'forceAtlas2Based' ? 'ForceAtlas2' : 'Barnes-Hut'}
+          </button>
+
+          {/* Physics Play/Pause */}
+          <button
+            onClick={() => {
+              const next = !physicsActive;
+              networkRef.current?.setOptions({ physics: { enabled: next } });
+              setPhysicsActive(next);
+            }}
+            className={`p-1 rounded transition ${
+              physicsActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+            }`}
+            title={physicsActive ? 'Freeze physics layout' : 'Resume layout simulation'}
+          >
+            {physicsActive ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          </button>
+
+          {/* Fit / Reset */}
+          <button
+            onClick={() => {
+              networkRef.current?.fit({ animation: { duration: 600 } });
+              resetHighlight();
+              onSelectNode(null);
+              onSelectEdge(null);
+              setActiveCommunityFilter(null);
+            }}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400"
+            title="Fit graph to canvas"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Zoom In & Out */}
+          <button
+            onClick={() => networkRef.current?.moveTo({ scale: networkRef.current.getScale() * 1.3, animation: true })}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400"
+            title="Zoom In"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => networkRef.current?.moveTo({ scale: networkRef.current.getScale() * 0.7, animation: true })}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400"
+            title="Zoom Out"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
-      {/* Filter Modal / Sidebar Drawer */}
-      {showFilterModal && (
-        <div className="absolute top-16 right-4 z-30 w-80 bg-[#162032]/95 backdrop-blur-xl border border-slate-700 rounded-2xl p-4 shadow-2xl text-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-700 pb-2">
-            <div className="flex items-center gap-2 font-semibold text-sm text-slate-200">
-              <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
-              <span>Network Graph Filters</span>
-            </div>
-            <button 
-              onClick={() => setShowFilterModal(false)}
-              className="text-slate-400 hover:text-slate-200"
-            >
-              ✕
-            </button>
+      {/* Bottom Floating Legend: Node Classes & Edge Semantics */}
+      <div className="absolute bottom-3 left-3 right-3 z-20 pointer-events-none flex flex-wrap items-end justify-between gap-2 text-[11px] font-mono">
+        
+        {/* Node Categories (Clinical muted colors) */}
+        <div className="pointer-events-auto bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5 shadow-sm flex items-center gap-3">
+          <span className="text-[10px] uppercase font-bold text-slate-400">Nodes:</span>
+          
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rotate-45 border border-sky-600 bg-sky-500/20" />
+            <span className="text-slate-700 dark:text-slate-300">Drug ({data.summary.nodeTypeCounts.Drug})</span>
           </div>
 
-          {/* Relation Types Filter */}
-          <div>
-            <label className="font-semibold text-slate-300 block mb-2">Edge Relations</label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {Object.entries(RELATION_CONFIG).map(([relKey, cfg]) => {
-                const isEnabled = enabledRelations[relKey] !== false;
-                const count = data.summary.relationCounts[relKey] || 0;
-                return (
-                  <button
-                    key={relKey}
-                    onClick={() => toggleRelation(relKey)}
-                    className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-left transition ${
-                      isEnabled 
-                        ? 'bg-slate-800 border-slate-600 text-slate-200' 
-                        : 'bg-slate-900 border-slate-800 text-slate-500 line-through opacity-50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5 truncate">
-                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cfg.color }} />
-                      <span className="truncate">{cfg.label}</span>
-                    </div>
-                    <span className="text-[10px] font-mono text-slate-400 ml-1">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full border border-emerald-600 bg-emerald-500/20" />
+            <span className="text-slate-700 dark:text-slate-300">Target Gene ({data.summary.nodeTypeCounts.Gene})</span>
           </div>
 
-          {/* Degree Filter Slider */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="font-semibold text-slate-300">Min. Connections (Degree)</label>
-              <span className="font-mono text-cyan-400 font-bold">{minDegree}+</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="25"
-              value={minDegree}
-              onChange={(e) => setMinDegree(Number(e.target.value))}
-              className="w-full accent-cyan-400 cursor-pointer"
-            />
-            <div className="flex justify-between text-[10px] text-slate-500 mt-1">
-              <span>All nodes (0)</span>
-              <span>Hubs only (25+)</span>
-            </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 border border-rose-600 bg-rose-500/20" style={{ clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' }} />
+            <span className="text-slate-700 dark:text-slate-300">Disease ({data.summary.nodeTypeCounts.Disease})</span>
           </div>
 
-          {/* Reset Filters button */}
-          <button
-            onClick={() => {
-              setEnabledTypes({ Drug: true, Disease: true, Gene: true, Side_Effect: true });
-              setEnabledRelations({
-                TARGETS: true, TREATS: true, INVESTIGATED_FOR: true, CAUSES: true, ASSOCIATED_WITH: true, PREDICTED: true
-              });
-              setMinDegree(0);
-            }}
-            className="w-full py-1.5 bg-slate-800 hover:bg-slate-750 border border-slate-700 text-slate-300 hover:text-white rounded-lg transition text-center font-medium"
-          >
-            Reset All Filters
-          </button>
+          <div className="flex items-center gap-1.5">
+            <span className="w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[8px] border-b-amber-500" />
+            <span className="text-slate-700 dark:text-slate-300">Adverse Event ({data.summary.nodeTypeCounts.Side_Effect})</span>
+          </div>
         </div>
-      )}
+
+        {/* Edge Semantics */}
+        <div className="pointer-events-auto bg-white/95 dark:bg-[#111827]/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5 shadow-sm hidden md:flex items-center gap-4">
+          <span className="text-[10px] uppercase font-bold text-slate-400">Edges:</span>
+
+          <div className="flex items-center gap-1.5">
+            <div className="w-4 h-[2px] bg-emerald-600" />
+            <span className="text-slate-600 dark:text-slate-400 text-[10px]">Direct Binding</span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <div className="w-4 h-[2px] border-b border-dashed border-rose-600" />
+            <span className="text-slate-600 dark:text-slate-400 text-[10px]">Downstream Inhibition</span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <div className="w-4 h-[2px] border-b border-dotted border-indigo-600" />
+            <span className="text-slate-600 dark:text-slate-400 text-[10px]">Transcriptional</span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <div className="w-4 h-[2px] bg-amber-500" />
+            <span className="text-amber-600 dark:text-amber-400 text-[10px] font-bold">ML Predicted</span>
+          </div>
+        </div>
+
+      </div>
+
     </div>
   );
 }

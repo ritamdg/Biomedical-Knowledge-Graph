@@ -8,6 +8,19 @@ export type RelationType =
   | 'ASSOCIATED_WITH'
   | 'PREDICTED';
 
+export type InteractionMechanism = 
+  | 'Direct Binding'
+  | 'Downstream Inhibition'
+  | 'Transcriptional Modulation'
+  | 'Clinical Investigation'
+  | 'ML Predicted Repurposing';
+
+export type EvidenceTier = 'Experimental' | 'Literature Curated' | 'ML Predicted';
+
+export type OrganSystem = 'Oncology' | 'Immunology' | 'Metabolic' | 'Neurologic' | 'Cardiovascular';
+
+export type ViewMode = 'clusters' | 'bipartite' | 'pathway';
+
 export interface GraphNode {
   id: string;
   label: string;
@@ -16,6 +29,9 @@ export interface GraphNode {
   color: string;
   shape?: string;
   size?: number;
+  community?: string;
+  organSystem?: OrganSystem;
+  accession?: string;
 }
 
 export interface GraphEdge {
@@ -24,10 +40,13 @@ export interface GraphEdge {
   target: string;
   relation: RelationType | string;
   label?: string;
+  mechanism?: InteractionMechanism;
+  evidenceTier?: EvidenceTier;
   confidence: number;
+  affinity?: string; // e.g. "Kd = 2.4 nM"
   evidence?: string;
   color?: string;
-  dashes?: boolean;
+  dashes?: boolean | number[];
   width?: number;
 }
 
@@ -42,6 +61,7 @@ export interface PredictionItem {
     TransE: number;
     GCN: number;
   };
+  pValue?: string;
 }
 
 export interface GraphSummary {
@@ -50,6 +70,9 @@ export interface GraphSummary {
   totalPredictions: number;
   nodeTypeCounts: Record<NodeType, number>;
   relationCounts: Record<string, number>;
+  clusteringCoefficient: number;
+  meanDegree: number;
+  density: number;
 }
 
 export interface GraphData {

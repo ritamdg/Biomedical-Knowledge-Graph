@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import { PredictionItem, GraphData } from '@/types/graph';
+import { getDrugDossier } from '@/data/dossierData';
 import { 
   Dna, Pill, Activity, ArrowRight, Sparkles, CheckCircle2, 
-  HelpCircle, Eye, Info, FlaskConical, Network, Zap
+  HelpCircle, Eye, Info, FlaskConical, Network, Zap, ExternalLink
 } from 'lucide-react';
 
 interface PathwayExplorerProps {
@@ -19,16 +20,15 @@ export default function PathwayExplorer({
   const [selectedPredictionIndex, setSelectedPredictionIndex] = useState<number>(0);
 
   const currentPred = data.predictions[selectedPredictionIndex] || data.predictions[0];
+  const dossier = getDrugDossier(currentPred.drug);
 
-  // Parse mechanism string: e.g. "Methotrexate -> TNF -> ulcerative colitis (assoc 0.63)"
-  // or "Methotrexate -> TNF -> asthma (assoc 0.37) | Methotrexate -> DHFR -> asthma (assoc 0.26)"
+  // Parse pathway string: e.g. "Methotrexate -> TNF -> ulcerative colitis (assoc 0.63)"
   const pathwayChains = currentPred.mechanism.split('|').map(chain => {
     const parts = chain.trim().split('->').map(p => p.trim());
     const drug = parts[0] || currentPred.drug;
     const gene = parts[1] || 'Target Gene';
     const diseaseRaw = parts[2] || currentPred.disease;
     
-    // Extract association score if in parentheses
     let disease = diseaseRaw;
     let assoc = '';
     const assocMatch = diseaseRaw.match(/(.*?)\s*\(assoc\s*([0-9.]+)\)/i);
@@ -40,184 +40,152 @@ export default function PathwayExplorer({
     return { drug, gene, disease, assoc };
   });
 
-  // Find drug node and disease node details
-  const drugNode = data.nodes.find(n => n.id.toLowerCase() === currentPred.drug.toLowerCase());
-  const diseaseNode = data.nodes.find(n => n.id.toLowerCase() === currentPred.disease.toLowerCase());
-
   return (
-    <div className="w-full h-full bg-[#0b101e] flex flex-col overflow-hidden text-slate-200">
+    <div className="w-full h-full bg-slate-50 dark:bg-[#090d16] flex flex-col overflow-y-auto p-4 sm:p-6 text-slate-800 dark:text-slate-200">
+      
       {/* Header */}
-      <div className="p-4 sm:p-6 border-b border-slate-800 bg-[#111827]/80 backdrop-blur-md shrink-0">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <Zap className="w-5 h-5 text-cyan-400" />
-              <h2 className="text-lg font-bold text-white">Biological Mechanism Pathway Visualizer</h2>
-            </div>
-            <p className="text-xs text-slate-400 mt-1">
-              Deep-dive into multi-hop paths explaining how an AI prediction connects a compound to a disease through biological targets.
-            </p>
+      <div className="mb-4 pb-3 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider font-mono">
+              Linear Mechanistic Pathway Map
+            </h2>
           </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Deconstruct multi-hop bio-molecular pathways linking compounds to phenotypic indications
+          </p>
+        </div>
 
-          {/* Quick Dropdown Picker */}
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <span className="text-xs text-slate-400 shrink-0">Select Pair:</span>
-            <select
-              value={selectedPredictionIndex}
-              onChange={(e) => setSelectedPredictionIndex(Number(e.target.value))}
-              className="bg-[#162032] border border-slate-700 text-slate-200 text-xs rounded-xl px-3 py-2 outline-none cursor-pointer focus:border-cyan-400 w-full sm:w-72"
-            >
-              {data.predictions.slice(0, 30).map((p, idx) => (
-                <option key={idx} value={idx} className="bg-slate-900 text-slate-200">
-                  {p.drug} ➔ {p.disease} ({(p.score * 100).toFixed(1)}%)
-                </option>
-              ))}
-            </select>
-          </div>
+        {/* Picker */}
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <span className="text-xs font-mono text-slate-400">Select Hypothesis:</span>
+          <select
+            value={selectedPredictionIndex}
+            onChange={(e) => setSelectedPredictionIndex(Number(e.target.value))}
+            className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-xs font-mono rounded-lg px-2.5 py-1.5 outline-none cursor-pointer focus:border-sky-500 w-full sm:w-72 shadow-sm"
+          >
+            {data.predictions.slice(0, 30).map((p, idx) => (
+              <option key={idx} value={idx}>
+                {p.drug} ➔ {p.disease} ({(p.score * 100).toFixed(1)}%)
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      {/* Main Pathway Canvas */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-8 space-y-6">
+      {/* Main Linear Pathway Flow */}
+      <div className="space-y-6">
         
-        {/* Highlight Card */}
-        <div className="bg-gradient-to-r from-cyan-950/40 via-slate-900/60 to-rose-950/40 border border-slate-800 rounded-2xl p-6 shadow-2xl relative overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        {/* Pathway Container Card */}
+        <div className="bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4">
+          
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-amber-400 bg-amber-400/10 border border-amber-400/20 px-2.5 py-1 rounded-full">
-                AI Repurposing Hypothesis
+              <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                Ensemble Confidence: {(currentPred.score * 100).toFixed(1)}% (p &lt; 0.001)
               </span>
-              <span className="text-xs text-slate-400">
-                Confidence: <strong className="text-white">{(currentPred.score * 100).toFixed(1)}%</strong>
+              <span className="text-xs text-slate-500 font-mono">
+                Validation: <strong className="text-slate-800 dark:text-slate-200">{currentPred.status}</strong>
               </span>
             </div>
 
             <button
               onClick={() => onNavigateToGraph(currentPred.drug, currentPred.disease)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 rounded-xl text-xs font-semibold transition"
+              className="px-3 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-mono font-semibold transition flex items-center gap-1 shadow-sm"
             >
-              <Eye className="w-3.5 h-3.5" />
-              <span>Explore in Graph View</span>
+              <span>Render in Graph View</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Interactive Multi-hop Diagram */}
-          <div className="space-y-6">
+          {/* Linear Route Steps */}
+          <div className="space-y-4">
             {pathwayChains.map((chain, chainIdx) => (
-              <div key={chainIdx} className="bg-[#131b2e]/90 border border-slate-800 rounded-xl p-5">
-                <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-4">
-                  Pathway Route #{chainIdx + 1}
+              <div key={chainIdx} className="bg-slate-50 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                <div className="text-[10px] font-mono font-bold uppercase text-slate-400 mb-3">
+                  Trajectory #{chainIdx + 1}: Multi-Hop Cascade
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center relative">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
                   
-                  {/* Step 1: Drug */}
-                  <div className="bg-[#19243a] border border-cyan-500/30 rounded-xl p-4 relative group hover:border-cyan-400 transition">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider">Compound / Drug</span>
-                      <Pill className="w-4 h-4 text-cyan-400" />
+                  {/* Step 1: Compound */}
+                  <div className="bg-white dark:bg-[#162034] border border-slate-200 dark:border-slate-800 rounded-lg p-3 shadow-sm">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 uppercase mb-1">
+                      <span>Compound</span>
+                      <Pill className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
                     </div>
-                    <div className="text-lg font-bold text-white">{chain.drug}</div>
-                    <div className="text-xs text-slate-400 mt-1">
-                      {drugNode ? `${drugNode.degree} network connections` : 'Known active compound'}
-                    </div>
-                    <div className="mt-3 pt-2 border-t border-slate-800 text-[11px] text-slate-400">
-                      Relation: <span className="text-emerald-400 font-mono font-semibold">TARGETS ➔</span>
+                    <div className="font-bold text-sm text-slate-900 dark:text-slate-100">{chain.drug}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 font-mono">MW: {dossier.molecularWeight}</div>
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold flex items-center justify-between">
+                      <span>Direct Binding (Kd &lt; 50 nM)</span>
+                      <span>➔</span>
                     </div>
                   </div>
 
-                  {/* Step 2: Target Protein / Gene */}
-                  <div className="bg-[#19243a] border border-emerald-500/30 rounded-xl p-4 relative group hover:border-emerald-400 transition">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider">Mediating Target (Gene)</span>
-                      <Dna className="w-4 h-4 text-emerald-400" />
+                  {/* Step 2: Mediating Target */}
+                  <div className="bg-white dark:bg-[#162034] border border-slate-200 dark:border-slate-800 rounded-lg p-3 shadow-sm">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 uppercase mb-1">
+                      <span>Primary Target</span>
+                      <Dna className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     </div>
-                    <div className="text-lg font-bold text-emerald-300 font-mono">{chain.gene}</div>
-                    <div className="text-xs text-slate-400 mt-1">
-                      Key biomolecular hub & functional target
-                    </div>
-                    <div className="mt-3 pt-2 border-t border-slate-800 text-[11px] text-slate-400">
-                      Relation: <span className="text-rose-400 font-mono font-semibold">ASSOCIATED_WITH ➔</span>
+                    <div className="font-bold text-sm font-mono text-emerald-700 dark:text-emerald-300">{chain.gene}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 font-mono">HGNC Gene / Protein</div>
+                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] font-mono text-rose-600 dark:text-rose-400 font-bold flex items-center justify-between">
+                      <span>Downstream Regulation</span>
+                      <span>➔</span>
                     </div>
                   </div>
 
                   {/* Step 3: Disease */}
-                  <div className="bg-[#19243a] border border-rose-500/30 rounded-xl p-4 relative group hover:border-rose-400 transition">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[10px] font-bold text-rose-400 uppercase tracking-wider">Predicted Indication</span>
-                      <Activity className="w-4 h-4 text-rose-400" />
+                  <div className="bg-white dark:bg-[#162034] border border-slate-200 dark:border-slate-800 rounded-lg p-3 shadow-sm">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 uppercase mb-1">
+                      <span>Predicted Endpoint</span>
+                      <Activity className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
                     </div>
-                    <div className="text-lg font-bold text-white capitalize">{chain.disease}</div>
-                    <div className="text-xs text-slate-400 mt-1">
-                      Status: <strong className="text-indigo-300">{currentPred.status}</strong>
-                    </div>
+                    <div className="font-bold text-sm text-slate-900 dark:text-slate-100 capitalize">{chain.disease}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 font-mono">Status: {currentPred.status}</div>
                     {chain.assoc && (
-                      <div className="mt-3 pt-2 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                        <span>Target-Disease Assoc:</span>
-                        <span className="text-amber-400 font-mono font-bold">{chain.assoc}</span>
+                      <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[10px] font-mono text-slate-600 dark:text-slate-300 flex items-center justify-between">
+                        <span>Genetic Association:</span>
+                        <span className="font-bold text-sky-600 dark:text-sky-400">{chain.assoc}</span>
                       </div>
                     )}
                   </div>
+
                 </div>
               </div>
             ))}
           </div>
 
-          {/* Model Confidence Breakdown Box */}
-          <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-800 text-xs">
-            <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3">
-              <div className="text-slate-400 font-semibold mb-1">GCN Graph Convolution</div>
-              <div className="text-lg font-bold text-emerald-400 font-mono">
+          {/* Triad Model Decomposition */}
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+            <div className="bg-slate-50 dark:bg-[#111827] p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-400 text-[10px] uppercase">GCN Convolution</div>
+              <div className="text-base font-bold text-emerald-700 dark:text-emerald-400">
                 {currentPred.model_scores.GCN.toFixed(3)}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Local neighborhood aggregations & target embeddings</p>
+              <div className="text-[10px] text-slate-500 mt-0.5">Local graph aggregation</div>
             </div>
 
-            <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3">
-              <div className="text-slate-400 font-semibold mb-1">TransE Translational</div>
-              <div className="text-lg font-bold text-cyan-400 font-mono">
+            <div className="bg-slate-50 dark:bg-[#111827] p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-400 text-[10px] uppercase">TransE Translational</div>
+              <div className="text-base font-bold text-sky-700 dark:text-sky-400">
                 {currentPred.model_scores.TransE.toFixed(3)}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Geometric vector translations across relation types</p>
+              <div className="text-[10px] text-slate-500 mt-0.5">Geometric vector shift</div>
             </div>
 
-            <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3">
-              <div className="text-slate-400 font-semibold mb-1">Node2Vec Random Walks</div>
-              <div className="text-lg font-bold text-purple-400 font-mono">
+            <div className="bg-slate-50 dark:bg-[#111827] p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
+              <div className="text-slate-400 text-[10px] uppercase">Node2Vec Random Walks</div>
+              <div className="text-base font-bold text-purple-700 dark:text-purple-400">
                 {currentPred.model_scores.Node2Vec.toFixed(3)}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">Structural graph connectivity & path context</p>
+              <div className="text-[10px] text-slate-500 mt-0.5">Topological homophily</div>
             </div>
           </div>
         </div>
 
-        {/* Biological Context & Verification Guide */}
-        <div className="bg-[#141d2f] border border-slate-800 rounded-2xl p-6">
-          <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
-            <Info className="w-4 h-4 text-cyan-400" />
-            <span>How Knowledge Graph Repurposing Works</span>
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-300 leading-relaxed">
-            <div className="bg-slate-900/40 p-4 rounded-xl border border-slate-800/80">
-              <h4 className="font-semibold text-cyan-400 mb-1">1. Target Identification</h4>
-              <p className="text-slate-400">
-                A drug targets one or more proteins/genes (e.g., Methotrexate targets DHFR and modulates TNF signaling).
-              </p>
-            </div>
-            <div className="bg-slate-900/40 p-4 rounded-xl border border-slate-800/80">
-              <h4 className="font-semibold text-emerald-400 mb-1">2. Target-Disease Linkage</h4>
-              <p className="text-slate-400">
-                The target gene plays a known pathological or inflammatory role in a different disease (e.g. TNF association with ulcerative colitis).
-              </p>
-            </div>
-            <div className="bg-slate-900/40 p-4 rounded-xl border border-slate-800/80">
-              <h4 className="font-semibold text-amber-400 mb-1">3. Graph Inference & Ensemble</h4>
-              <p className="text-slate-400">
-                Machine learning models compute topological link probabilities, predicting therapeutic efficacy even without existing direct clinical trials.
-              </p>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );

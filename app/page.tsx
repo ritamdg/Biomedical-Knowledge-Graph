@@ -1,145 +1,270 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import Header, { TabType } from '@/components/Header';
+import React, { useState, useEffect, useMemo } from 'react';
+import TopApplicationBar from '@/components/TopApplicationBar';
 import GraphViewer from '@/components/GraphViewer';
-import InspectorPanel from '@/components/InspectorPanel';
-import PredictionsExplorer from '@/components/PredictionsExplorer';
+import EvidenceInspector from '@/components/EvidenceInspector';
+import BipartiteView from '@/components/BipartiteView';
 import PathwayExplorer from '@/components/PathwayExplorer';
-import NetworkAnalytics from '@/components/NetworkAnalytics';
-import { GraphData, GraphNode, GraphEdge } from '@/types/graph';
+import FacetFilterDrawer from '@/components/FacetFilterDrawer';
+import { 
+  GraphData, GraphNode, GraphEdge, ViewMode, 
+  EvidenceTier, OrganSystem 
+} from '@/types/graph';
 import rawGraphData from '@/data/graphData.json';
+import { getDrugDossier } from '@/data/dossierData';
 
 export default function Home() {
   const [data] = useState<GraphData>(rawGraphData as unknown as GraphData);
-  const [currentTab, setCurrentTab] = useState<TabType>('graph');
+  
+  // Theme state: Clinical Light Mode by default as requested in Option C, toggleable to Scientific Dark
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+
+  // Active View Switcher: 'clusters' | 'bipartite' | 'pathway'
+  const [currentView, setCurrentView] = useState<ViewMode>('clusters');
+
+  // Selected entities
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<GraphEdge | null>(null);
-  const [focusedPathway, setFocusedPathway] = useState<{ drug: string; disease: string; intermediate?: string } | null>(null);
-  const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
+  const [focusedPathway, setFocusedPathway] = useState<{ drug: string; disease: string } | null>(null);
+  
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<GraphNode[]>([]);
 
-  // When a node is selected, ensure inspector is open
+  // Filter Drawer & Facets
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [minDegree, setMinDegree] = useState<number>(0);
+  const [pCutoff, setPCutoff] = useState<string>('p < 0.05');
+
+  const [selectedTiers, setSelectedTiers] = useState<Record<EvidenceTier, boolean>>({
+    Experimental: true,
+    'Literature Curated': true,
+    'ML Predicted': true
+  });
+
+  const [selectedOrgans, setSelectedOrgans] = useState<Record<OrganSystem, boolean>>({
+    Oncology: true,
+    Immunology: true,
+    Metabolic: true,
+    Neurologic: true,
+    Cardiovascular: true
+  });
+
+  const [selectedMechanisms, setSelectedMechanisms] = useState<Record<string, boolean>>({
+    'Direct Binding': true,
+    'Downstream Inhibition': true,
+    'Transcriptional Modulation': true
+  });
+
+  const [selectedCommunities, setSelectedCommunities] = useState<Record<string, boolean>>({
+    comm_proteasome: true,
+    comm_mitochondria: true,
+    comm_cytokine: true,
+    comm_tyrosine: true,
+    comm_cyclooxygenase: true,
+    comm_neuro: true,
+    comm_vascular: true
+  });
+
+  // Apply dark theme class to <html> element
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [theme]);
+
+  // Handle Search autocomplete
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setSearchResults([]);
+      return;
+    }
+    const q = searchQuery.toLowerCase();
+    const matches = data.nodes
+      .filter(n => n.label.toLowerCase().includes(q))
+      .slice(0, 8);
+    setSearchResults(matches);
+  }, [searchQuery, data.nodes]);
+
+  // Compute Active Breadcrumb based on selection
+  const activeBreadcrumb = useMemo(() => {
+    if (selectedNode) {
+      if (selectedNode.type === 'Drug') {
+        const dossier = getDrugDossier(selectedNode.id);
+        return dossier.breadcrumb;
+      } else if (selectedNode.type === 'Gene') {
+        return `Genomics > Target Protein > ${selectedNode.label} Interaction Axis`;
+      } else if (selectedNode.type === 'Disease') {
+        return `Pathology > Clinical Indication > ${selectedNode.label}`;
+      } else {
+        return `Pharmacovigilance > Adverse Reaction > ${selectedNode.label}`;
+      }
+    }
+    // Default context requested: "Oncology > Multiple Myeloma > CD38 / Daratumumab Axis" or "Oncology > Multiple Myeloma > PSMB5 / Bortezomib Axis"
+    return "Oncology > Multiple Myeloma > PSMB5 / Bortezomib Axis";
+  }, [selectedNode]);
+
+  // Select node handler
   const handleSelectNode = (node: GraphNode | null) => {
     setSelectedNode(node);
-    if (node) {
-      setSelectedEdge(null);
-      setInspectorOpen(true);
-    }
+    if (node) setSelectedEdge(null);
   };
 
-  // When an edge is selected
+  // Select edge handler
   const handleSelectEdge = (edge: GraphEdge | null) => {
     setSelectedEdge(edge);
-    if (edge) {
-      setSelectedNode(null);
-      setInspectorOpen(true);
-    }
+    if (edge) setSelectedNode(null);
   };
 
-  // Select node by ID (from links inside inspector or analytics)
+  // Node ID selector from dossier links
   const handleSelectNodeById = (nodeId: string) => {
     const node = data.nodes.find(n => n.id.toLowerCase() === nodeId.toLowerCase()) || null;
     if (node) {
       handleSelectNode(node);
-      if (currentTab !== 'graph') {
-        setCurrentTab('graph');
+      if (currentView !== 'clusters') {
+        setCurrentView('clusters');
       }
     }
   };
 
-  // Navigate to graph from predictions or pathway view
-  const handleNavigateToGraphPathway = (drug: string, disease: string, intermediate?: string) => {
-    setFocusedPathway({ drug, disease, intermediate });
+  // Focus pathway across views
+  const handleHighlightPathway = (drug: string, disease: string) => {
+    setFocusedPathway({ drug, disease });
     const drugNode = data.nodes.find(n => n.id.toLowerCase() === drug.toLowerCase()) || null;
     if (drugNode) {
       setSelectedNode(drugNode);
-      setSelectedEdge(null);
     }
-    setCurrentTab('graph');
-    setInspectorOpen(true);
+    setCurrentView('clusters');
+  };
+
+  // Toggle Filters handlers
+  const handleToggleTier = (tier: EvidenceTier) => {
+    setSelectedTiers(prev => ({ ...prev, [tier]: !prev[tier] }));
+  };
+
+  const handleToggleOrgan = (organ: OrganSystem) => {
+    setSelectedOrgans(prev => ({ ...prev, [organ]: !prev[organ] }));
+  };
+
+  const handleToggleMechanism = (mech: string) => {
+    setSelectedMechanisms(prev => ({ ...prev, [mech]: !prev[mech] }));
+  };
+
+  const handleToggleCommunity = (commId: string) => {
+    setSelectedCommunities(prev => ({ ...prev, [commId]: !prev[commId] }));
+  };
+
+  const handleResetFilters = () => {
+    setMinDegree(0);
+    setPCutoff('p < 0.05');
+    setSelectedTiers({ Experimental: true, 'Literature Curated': true, 'ML Predicted': true });
+    setSelectedOrgans({ Oncology: true, Immunology: true, Metabolic: true, Neurologic: true, Cardiovascular: true });
+    setSelectedCommunities({
+      comm_proteasome: true, comm_mitochondria: true, comm_cytokine: true,
+      comm_tyrosine: true, comm_cyclooxygenase: true, comm_neuro: true, comm_vascular: true
+    });
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#090d16]">
-      {/* Top Navigation & Brand Header */}
-      <Header
-        currentTab={currentTab}
-        onChangeTab={setCurrentTab}
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 transition-colors">
+      
+      {/* 1. Top Application Bar */}
+      <TopApplicationBar
+        currentView={currentView}
+        onChangeView={setCurrentView}
+        activeBreadcrumb={activeBreadcrumb}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchResults={searchResults}
+        onSelectSearchResult={(node) => {
+          handleSelectNode(node);
+          setFocusedPathway(null);
+        }}
+        theme={theme}
+        onToggleTheme={() => setTheme(prev => prev === 'light' ? 'dark' : 'light')}
         summary={data.summary}
+        onToggleFilters={() => setFiltersOpen(!filtersOpen)}
+        filtersOpen={filtersOpen}
       />
 
-      {/* Main Workspace Area */}
-      <main className="flex-1 relative overflow-hidden flex">
-        {/* TAB 1: Graph Explorer with Dockable Inspector */}
-        {currentTab === 'graph' && (
-          <div className="flex w-full h-full relative overflow-hidden">
-            <div className="flex-1 h-full relative">
-              <GraphViewer
-                data={data}
-                selectedNode={selectedNode}
-                selectedEdge={selectedEdge}
-                onSelectNode={handleSelectNode}
-                onSelectEdge={handleSelectEdge}
-                focusedPathway={focusedPathway}
-              />
-            </div>
+      {/* Main Workspace Area (Canvas/View + Right Evidence Dossier Inspector) */}
+      <div className="flex-1 flex overflow-hidden relative">
+        
+        {/* Central View Area */}
+        <div className="flex-1 h-full relative overflow-hidden flex flex-col">
+          
+          {/* VIEW 1: Subgraph Clustering (Community Walktrap) */}
+          {currentView === 'clusters' && (
+            <GraphViewer
+              data={data}
+              selectedNode={selectedNode}
+              selectedEdge={selectedEdge}
+              onSelectNode={handleSelectNode}
+              onSelectEdge={handleSelectEdge}
+              focusedPathway={focusedPathway}
+              theme={theme}
+              minDegree={minDegree}
+              selectedTiers={selectedTiers}
+              selectedOrgans={selectedOrgans}
+              selectedCommunities={selectedCommunities}
+            />
+          )}
 
-            {/* Side Inspector Panel (Responsive: fixed width on desktop, overlay on mobile) */}
-            {inspectorOpen && (
-              <div className="w-80 md:w-96 h-full shrink-0 relative z-20 shadow-2xl transition-all duration-300">
-                <InspectorPanel
-                  data={data}
-                  selectedNode={selectedNode}
-                  selectedEdge={selectedEdge}
-                  onClose={() => setInspectorOpen(false)}
-                  onSelectNodeById={handleSelectNodeById}
-                  onViewPredictionPathway={handleNavigateToGraphPathway}
-                />
-              </div>
-            )}
+          {/* VIEW 2: Bipartite Drug-Target View */}
+          {currentView === 'bipartite' && (
+            <BipartiteView
+              data={data}
+              onSelectNode={handleSelectNode}
+              onHighlightPathway={handleHighlightPathway}
+            />
+          )}
 
-            {/* Floating button to reopen inspector if closed */}
-            {!inspectorOpen && (
-              <button
-                onClick={() => setInspectorOpen(true)}
-                className="absolute right-4 top-20 z-30 px-3 py-2 bg-[#162032]/90 hover:bg-[#1f2c44] border border-slate-700 text-xs font-semibold text-cyan-400 rounded-xl shadow-xl backdrop-blur-md transition"
-              >
-                Open Details Inspector ➔
-              </button>
-            )}
-          </div>
-        )}
+          {/* VIEW 3: Linear Pathway Map */}
+          {currentView === 'pathway' && (
+            <PathwayExplorer
+              data={data}
+              onNavigateToGraph={handleHighlightPathway}
+            />
+          )}
+        </div>
 
-        {/* TAB 2: AI Predictions Explorer */}
-        {currentTab === 'predictions' && (
-          <PredictionsExplorer
-            predictions={data.predictions}
-            onSelectPredictionForGraph={(drug, disease, mech) => {
-              handleNavigateToGraphPathway(drug, disease, mech);
-            }}
-          />
-        )}
+        {/* 3. Contextual Evidence Inspector (Right Sidebar - 380px wide) */}
+        <EvidenceInspector
+          data={data}
+          selectedNode={selectedNode}
+          selectedEdge={selectedEdge}
+          onClose={() => {
+            setSelectedNode(null);
+            setSelectedEdge(null);
+          }}
+          onSelectNodeById={handleSelectNodeById}
+          onHighlightPathway={handleHighlightPathway}
+        />
+      </div>
 
-        {/* TAB 3: Mechanism Pathway Visualizer */}
-        {currentTab === 'pathways' && (
-          <PathwayExplorer
-            data={data}
-            onNavigateToGraph={(drug, disease) => {
-              handleNavigateToGraphPathway(drug, disease);
-            }}
-          />
-        )}
+      {/* 4. Bottom Filter & Facet Drawer */}
+      <FacetFilterDrawer
+        isOpen={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        selectedTiers={selectedTiers}
+        onToggleTier={handleToggleTier}
+        minDegree={minDegree}
+        onChangeMinDegree={setMinDegree}
+        pCutoff={pCutoff}
+        onChangePCutoff={setPCutoff}
+        selectedOrgans={selectedOrgans}
+        onToggleOrgan={handleToggleOrgan}
+        selectedMechanisms={selectedMechanisms}
+        onToggleMechanism={handleToggleMechanism}
+        selectedCommunities={selectedCommunities}
+        onToggleCommunity={handleToggleCommunity}
+        onResetFilters={handleResetFilters}
+      />
 
-        {/* TAB 4: Network Analytics & Topology */}
-        {currentTab === 'analytics' && (
-          <NetworkAnalytics
-            data={data}
-            onSelectNode={(nodeId) => {
-              handleSelectNodeById(nodeId);
-            }}
-          />
-        )}
-      </main>
     </div>
   );
 }

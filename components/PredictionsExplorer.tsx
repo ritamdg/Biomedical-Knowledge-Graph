@@ -4,7 +4,7 @@ import React, { useState, useMemo } from 'react';
 import { PredictionItem } from '@/types/graph';
 import { 
   Sparkles, Search, Filter, ArrowRight, ExternalLink, 
-  CheckCircle, Clock, AlertCircle, BarChart2, Eye, ShieldCheck
+  BarChart2, Eye, ShieldCheck, CheckCircle2
 } from 'lucide-react';
 
 interface PredictionsExplorerProps {
@@ -18,16 +18,14 @@ export default function PredictionsExplorer({
 }: PredictionsExplorerProps) {
   const [search, setSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
-  const [minScore, setMinScore] = useState<number>(0.85);
+  const [minScore, setMinScore] = useState<number>(0.80);
   const [sortBy, setSortBy] = useState<'ensemble' | 'gcn' | 'transe' | 'node2vec'>('ensemble');
 
-  // Unique status list
   const statuses = useMemo(() => {
     const set = new Set(predictions.map(p => p.status));
     return ['ALL', ...Array.from(set)];
   }, [predictions]);
 
-  // Filtered and sorted predictions
   const filteredPredictions = useMemo(() => {
     return predictions
       .filter(p => {
@@ -50,183 +48,150 @@ export default function PredictionsExplorer({
   }, [predictions, search, selectedStatus, minScore, sortBy]);
 
   return (
-    <div className="w-full h-full bg-[#0b101e] flex flex-col overflow-hidden text-slate-200">
+    <div className="w-full h-full bg-slate-50 dark:bg-[#090d16] flex flex-col overflow-hidden text-slate-800 dark:text-slate-200">
+      
       {/* Top Filter and Search Bar */}
-      <div className="p-4 sm:p-6 border-b border-slate-800 bg-[#111827]/80 backdrop-blur-md shrink-0 space-y-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="p-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c121e] shrink-0 space-y-3">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-amber-400" />
-              <h2 className="text-lg font-bold text-white">AI Drug Repurposing Predictions</h2>
-              <span className="text-xs bg-amber-400/20 text-amber-300 font-semibold px-2 py-0.5 rounded-full border border-amber-400/30">
-                {filteredPredictions.length} Results
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider font-mono">
+                Link-Prediction Ensemble Matrix
+              </h2>
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                {filteredPredictions.length} Candidates
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-1">
-              Ensemble predictions combining Graph Convolutional Networks (GCN), TransE Knowledge Embeddings, and Node2Vec random walks.
+            <p className="text-xs text-slate-500 mt-0.5">
+              Ensemble tri-model scoring (GCN + TransE + Node2Vec) for off-label and novel drug repurposing
             </p>
           </div>
 
-          {/* Quick stats pills */}
-          <div className="flex items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-medium">
-              Top Score: 98.3%
-            </span>
-            <span className="px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 font-medium">
-              3 Models Ensembled
+          <div className="flex items-center gap-2 text-xs font-mono">
+            <span className="px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+              Cutoff: p &lt; 0.001
             </span>
           </div>
         </div>
 
-        {/* Filter controls row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-          {/* Search box */}
+        {/* Filters */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
             <input
               type="text"
-              placeholder="Search drug, disease, or gene..."
+              placeholder="Filter by drug, target, or disease..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-[#162032] border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-slate-200 placeholder-slate-400 outline-none focus:border-cyan-400 transition"
+              className="w-full bg-slate-50 dark:bg-[#131b2c] border border-slate-200 dark:border-slate-800 rounded-lg pl-8 pr-2.5 py-1.5 text-slate-900 dark:text-slate-100 placeholder-slate-400 outline-none focus:border-sky-500 font-mono text-xs"
             />
           </div>
 
-          {/* Status Dropdown */}
-          <div className="flex items-center gap-2 bg-[#162032] border border-slate-700 rounded-xl px-3 py-1.5">
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-[#131b2c] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-xs">
             <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-slate-400 shrink-0">Status:</span>
             <select
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="bg-transparent border-none text-slate-200 outline-none w-full cursor-pointer text-xs"
+              className="bg-transparent border-none text-slate-800 dark:text-slate-200 outline-none w-full cursor-pointer text-xs font-mono"
             >
               {statuses.map(st => (
-                <option key={st} value={st} className="bg-slate-900 text-slate-200">
+                <option key={st} value={st} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
                   {st === 'ALL' ? 'All Validation Statuses' : st}
                 </option>
               ))}
             </select>
           </div>
 
-          {/* Sort By Dropdown */}
-          <div className="flex items-center gap-2 bg-[#162032] border border-slate-700 rounded-xl px-3 py-1.5">
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-[#131b2c] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-xs">
             <BarChart2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-slate-400 shrink-0">Sort:</span>
             <select
               value={sortBy}
               onChange={(e: any) => setSortBy(e.target.value)}
-              className="bg-transparent border-none text-slate-200 outline-none w-full cursor-pointer text-xs"
+              className="bg-transparent border-none text-slate-800 dark:text-slate-200 outline-none w-full cursor-pointer text-xs font-mono"
             >
-              <option value="ensemble" className="bg-slate-900 text-slate-200">Ensemble Score (Combined)</option>
-              <option value="gcn" className="bg-slate-900 text-slate-200">GCN Score (Graph Convolutions)</option>
-              <option value="transe" className="bg-slate-900 text-slate-200">TransE Score (Geometric)</option>
-              <option value="node2vec" className="bg-slate-900 text-slate-200">Node2Vec Score (Topology)</option>
+              <option value="ensemble" className="bg-white dark:bg-slate-900">Sort: Ensemble Confidence</option>
+              <option value="gcn" className="bg-white dark:bg-slate-900">Sort: GCN Score</option>
+              <option value="transe" className="bg-white dark:bg-slate-900">Sort: TransE Translation</option>
+              <option value="node2vec" className="bg-white dark:bg-slate-900">Sort: Node2Vec Embedding</option>
             </select>
           </div>
 
-          {/* Min Score Range */}
-          <div className="flex items-center gap-2 bg-[#162032] border border-slate-700 rounded-xl px-3 py-1.5">
-            <span className="text-slate-400 shrink-0">Min: <strong className="text-amber-400 font-mono font-bold">{(minScore * 100).toFixed(0)}%</strong></span>
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-[#131b2c] border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 text-xs font-mono">
+            <span className="text-slate-500 shrink-0">Min: <strong className="text-sky-600 dark:text-sky-400 font-bold">{(minScore * 100).toFixed(0)}%</strong></span>
             <input
               type="range"
-              min="0.80"
+              min="0.70"
               max="0.98"
               step="0.01"
               value={minScore}
               onChange={(e) => setMinScore(parseFloat(e.target.value))}
-              className="w-full accent-amber-400 cursor-pointer"
+              className="w-full accent-sky-600 cursor-pointer"
             />
           </div>
         </div>
       </div>
 
-      {/* Predictions Table / Cards List */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
-        {filteredPredictions.length === 0 ? (
-          <div className="text-center py-16 text-slate-500">
-            <AlertCircle className="w-8 h-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No predictions found matching your filters.</p>
-          </div>
-        ) : (
-          filteredPredictions.map((item, idx) => {
-            const isClinical = item.status.toLowerCase().includes('trial') || item.status.toLowerCase().includes('approved');
-            return (
-              <div
-                key={idx}
-                className="bg-[#141d2f]/90 hover:bg-[#182338] border border-slate-800 hover:border-slate-700 rounded-xl p-4 transition-all duration-200 shadow-lg hover:shadow-black/50 group"
-              >
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                  {/* Left: Drug & Disease */}
-                  <div className="flex items-start sm:items-center gap-3">
-                    <span className="w-7 h-7 rounded-lg bg-slate-800 text-slate-400 font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                      #{idx + 1}
-                    </span>
+      {/* Table list */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        {filteredPredictions.map((item, idx) => {
+          const isClinical = item.status.toLowerCase().includes('trial') || item.status.toLowerCase().includes('approved');
+          return (
+            <div
+              key={idx}
+              className="bg-white dark:bg-[#0c121e] hover:border-sky-500/50 border border-slate-200 dark:border-slate-800 rounded-lg p-3 transition shadow-sm group"
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-3">
+                  <span className="font-mono text-xs text-slate-400 font-bold w-6 text-right">
+                    #{idx + 1}
+                  </span>
 
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-cyan-300 text-base">{item.drug}</span>
-                        <ArrowRight className="w-4 h-4 text-slate-500" />
-                        <span className="font-bold text-rose-300 text-base">{item.disease}</span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sky-700 dark:text-sky-400 text-sm font-mono">{item.drug}</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="font-bold text-rose-700 dark:text-rose-400 text-sm capitalize">{item.disease}</span>
 
-                        {/* Status Badge */}
-                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                          isClinical 
-                            ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30' 
-                            : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30'
-                        }`}>
-                          {item.status}
-                        </span>
-                      </div>
-
-                      {/* Mechanism Pathway explanation */}
-                      <p className="text-xs text-slate-400 font-mono mt-1 group-hover:text-slate-300 transition-colors">
-                        🧬 {item.mechanism}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Right: Scores & Action Button */}
-                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-800">
-                    {/* Model Scores Mini Breakdown */}
-                    <div className="hidden lg:flex items-center gap-3 text-[11px] text-slate-400 font-mono">
-                      <div className="text-center">
-                        <div className="text-[10px] text-slate-500 uppercase">GCN</div>
-                        <div className="font-semibold text-slate-200">{item.model_scores.GCN.toFixed(3)}</div>
-                      </div>
-                      <div className="text-center">
-                        <div className="text-[10px] text-slate-500 uppercase">TransE</div>
-                        <div className="font-semibold text-slate-200">{item.model_scores.TransE.toFixed(3)}</div>
-                      </div>
-                      <div className="text-center">
-                        <div className="text-[10px] text-slate-500 uppercase">Node2Vec</div>
-                        <div className="font-semibold text-slate-200">{item.model_scores.Node2Vec.toFixed(3)}</div>
-                      </div>
+                      <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                        isClinical
+                          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
+                          : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-800 dark:text-indigo-300 border-indigo-300 dark:border-indigo-800'
+                      }`}>
+                        {item.status}
+                      </span>
                     </div>
 
-                    {/* Ensemble Score Pill */}
-                    <div className="text-right">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Ensemble</div>
-                      <div className="text-lg font-bold text-amber-400 font-mono">
-                        {(item.score * 100).toFixed(1)}%
-                      </div>
-                    </div>
-
-                    {/* Visualize in Graph Action */}
-                    <button
-                      onClick={() => onSelectPredictionForGraph(item.drug, item.disease, item.mechanism)}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition"
-                      title="Isolate and inspect this pathway in the interactive graph"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Inspect Graph</span>
-                    </button>
+                    <p className="text-xs text-slate-500 font-mono mt-1">
+                      {item.mechanism}
+                    </p>
                   </div>
                 </div>
+
+                <div className="flex items-center gap-4 shrink-0 font-mono text-xs">
+                  <div className="hidden lg:flex items-center gap-3 text-slate-400 text-[11px]">
+                    <div>GCN: <span className="font-bold text-slate-700 dark:text-slate-300">{item.model_scores.GCN.toFixed(3)}</span></div>
+                    <div>TransE: <span className="font-bold text-slate-700 dark:text-slate-300">{item.model_scores.TransE.toFixed(3)}</span></div>
+                    <div>N2V: <span className="font-bold text-slate-700 dark:text-slate-300">{item.model_scores.Node2Vec.toFixed(3)}</span></div>
+                  </div>
+
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-400 uppercase">Ensemble</div>
+                    <div className="text-base font-bold text-slate-900 dark:text-slate-100">
+                      {(item.score * 100).toFixed(1)}%
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => onSelectPredictionForGraph(item.drug, item.disease, item.mechanism)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-950 hover:text-sky-600 dark:hover:text-sky-400 border border-slate-200 dark:border-slate-700 text-xs font-mono font-medium transition"
+                  >
+                    Inspect Axis ➔
+                  </button>
+                </div>
               </div>
-            );
-          })
-        )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
