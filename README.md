@@ -197,23 +197,7 @@ The web application (`biomedical-kg-explorer`) provides three synchronized analy
 
 ## Team & Acknowledgements
 
-Developed by B.Tech Computer Science & Engineering (IoT, Cyber Security, Blockchain Technology) students at the **University of Engineering & Management (UEM), Kolkata** (Academic Session 2025–2026):
-
-* **Ahana Dutta** — NLP & Literature Specialist
-* **Bidya Dutta** — Dataset Engineer
-* **Hriddhita Bhattacharjee** — NLP & Literature Specialist
-* **Krittika Majumder** — XAI Analysis
-* **Ritam Das Gupta** — Frontend Development & Model Evaluation
-* **Roshan Yadav** — GNN, GCN & Ensemble Developer
-* **Shreshta Pal** — Documentation & QA
-* **Shuvam Bhowmick** — Dataset Engineer
-* **Subhangi Auddy** — XAI Analysis
-* **Tapodyuti Ghosh** — Feature Engineer
-
-**Project Guide:** Prof. Sayantani Das  
-**Head of Department:** Prof. (Dr.) Sandip Mondal
-
----
+Developed by B.Tech Computer Science & Engineering (IoT, Cyber Security, Blockchain Technology) students at the **University of Engineering & Management (UEM), Kolkata** (Academic Session 2025–2026)
 
 ## Disclaimer
 
